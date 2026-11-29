@@ -5,7 +5,7 @@ use crate::domain::series::{Series, SeriesWork};
 use crate::domain::subscription::{Subscription, SubscriptionTarget};
 
 use super::super::format::{ao3_work_url, relative_time};
-use super::super::widgets::subscribe_bell::author_bell;
+use super::super::widgets::subscribe_bell::{author_bell, subscribe_bell};
 use super::details_panel::ao3_row;
 use crate::interfaces::utils::formatter::format_thousands;
 
@@ -28,6 +28,7 @@ pub fn draw_series(
         &series.authors,
         &series_url(series.id),
         subscriptions,
+        Some(SubscriptionTarget::Series { id: series.id }),
     );
     ScrollArea::vertical()
         .auto_shrink([false; 2])
@@ -114,6 +115,7 @@ pub fn draw_missing(
         &work.authors,
         &ao3_work_url(work.work_id, None),
         subscriptions,
+        None,
     );
     ui.add_space(6.0);
     ao3_row(ui, "Series", |ui| {
@@ -135,6 +137,7 @@ pub fn draw_hidden(ui: &mut Ui, series: &Series, part: u32, logged_in: bool) -> 
         &[],
         &series_url(series.id),
         &[],
+        None,
     );
     ui.add_space(6.0);
     ao3_row(ui, "Series", |ui| {
@@ -163,10 +166,19 @@ fn header(
     authors: &[String],
     url: &str,
     subscriptions: &[Subscription],
+    follow: Option<SubscriptionTarget>,
 ) -> SeriesOutcome {
     let mut outcome = SeriesOutcome::None;
     ui.add_space(8.0);
-    ui.label(RichText::new(title).heading().strong());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(title).heading().strong());
+        if let Some(target) = follow {
+            let hover = "Subscribe to this series: its new parts will be added";
+            if let Some(target) = subscribe_bell(ui, target, subscriptions, title, hover) {
+                outcome = SeriesOutcome::Subscribe(target);
+            }
+        }
+    });
     ui.add_space(2.0);
     if !authors.is_empty() {
         ui.horizontal_wrapped(|ui| {
