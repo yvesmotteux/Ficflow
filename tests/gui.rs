@@ -88,3 +88,6 @@ mod removed_from_ao3;
 
 #[path = "gui/subscriptions.rs"]
 mod subscriptions;
+
+#[path = "gui/background.rs"]
+mod background;

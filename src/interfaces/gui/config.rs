@@ -170,6 +170,10 @@ pub struct AppConfig {
     pub backup_epubs: bool,
     #[serde(default)]
     pub marked_for_later_synced_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub run_in_background: bool,
+    #[serde(default)]
+    pub background_hint_shown: bool,
     #[serde(flatten)]
     pub shared: Config,
 }
@@ -235,6 +239,8 @@ impl Default for AppConfig {
             sync_marked_for_later: false,
             backup_epubs: false,
             marked_for_later_synced_at: None,
+            run_in_background: false,
+            background_hint_shown: false,
             text_zoom: 1.0,
             theme: ThemeChoice::System,
             background_checks: true,

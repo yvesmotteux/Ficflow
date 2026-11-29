@@ -2,6 +2,7 @@ mod ao3_account;
 pub mod app;
 mod assets;
 mod auto_shelf;
+pub mod background;
 mod chrome;
 mod config;
 pub mod desktop_notifications;
@@ -9,8 +10,11 @@ mod format;
 mod library_cache;
 mod selection;
 mod selection_controller;
+mod single_instance;
 mod tasks;
 mod theme;
+#[cfg(any(target_os = "linux", windows))]
+mod tray;
 mod update_check;
 mod view;
 mod views;
@@ -18,16 +22,69 @@ mod widgets;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod window_activation;
 
+use std::cell::RefCell;
 use std::process::ExitCode;
+use std::rc::Rc;
+use std::time::Duration;
+
+use single_instance::Instance;
 
 pub use app::{FicflowApp, FicflowConfig, InitError};
+pub use background::{Control, ControlHandle, Wake};
 pub use config::{AppConfig, ColumnKey, SortDirection, SortPref, ThemeChoice};
 pub use desktop_notifications::{DesktopNotification, DesktopNotifier};
 pub use selection::{RowKey, Selection};
 pub use tasks::{IMPORT_LIMIT, ImportSource, TaskKind, TaskState, TaskStatus};
 pub use view::View;
 
+const BACKGROUND_TICK: Duration = Duration::from_secs(30);
+
 pub fn run_gui() -> ExitCode {
+    let listener = match AppConfig::load().shared.resolved_db_path() {
+        Ok(library) => match single_instance::claim(&library, true) {
+            Instance::AlreadyRunning => return ExitCode::SUCCESS,
+            Instance::First(listener) => listener,
+        },
+        Err(_) => None,
+    };
+    let app = match FicflowApp::without_window(FicflowConfig::default()) {
+        Ok(app) => Rc::new(RefCell::new(app)),
+        Err(err) => {
+            log::error!("Failed to initialise GUI: {}", err);
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(listener) = listener {
+        single_instance::forward_launches(listener, app.borrow().control());
+    }
+    let code = run_until_quit(&app);
+    app.borrow().before_exit();
+    code
+}
+
+fn run_until_quit(app: &Rc<RefCell<FicflowApp>>) -> ExitCode {
+    loop {
+        let result = open_window(app);
+        app.borrow_mut().detach_window();
+        if let Err(err) = result {
+            log::error!("GUI failed to start: {}", err);
+            return ExitCode::FAILURE;
+        }
+        if !app.borrow().keeps_running_in_background() {
+            return ExitCode::SUCCESS;
+        }
+        app.borrow_mut().went_to_background();
+        loop {
+            match app.borrow_mut().wait_without_window(BACKGROUND_TICK) {
+                Wake::Stay => {}
+                Wake::OpenWindow => break,
+                Wake::Quit => return ExitCode::SUCCESS,
+            }
+        }
+    }
+}
+
+fn open_window(app: &Rc<RefCell<FicflowApp>>) -> eframe::Result {
     // Borderless + transparent so the Art Nouveau chrome paints in
     // place of the OS title bar (`FicflowApp::clear_color` returns
     // `[0;4]` so the alpha channel reaches the compositor).
@@ -49,24 +106,29 @@ pub fn run_gui() -> ExitCode {
         persist_window: true,
         ..Default::default()
     };
-
-    let result = eframe::run_native(
+    let app = Rc::clone(app);
+    eframe::run_native(
         "Ficflow",
         native_options,
-        Box::new(|cc| {
-            let app = FicflowApp::new(cc).map_err(|e| {
-                log::error!("Failed to initialise GUI: {}", e);
-                Box::new(e) as Box<dyn std::error::Error + Send + Sync>
-            })?;
-            Ok(Box::new(app))
+        Box::new(move |cc| {
+            app.borrow_mut().attach_window(&cc.egui_ctx);
+            Ok(Box::new(Window(app)))
         }),
-    );
+    )
+}
 
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
-            log::error!("GUI failed to start: {}", err);
-            ExitCode::FAILURE
-        }
+struct Window(Rc<RefCell<FicflowApp>>);
+
+impl eframe::App for Window {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        eframe::App::ui(&mut *self.0.borrow_mut(), ui, frame);
+    }
+
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        eframe::App::clear_color(&*self.0.borrow(), visuals)
+    }
+
+    fn on_exit(&mut self) {
+        eframe::App::on_exit(&mut *self.0.borrow_mut());
     }
 }

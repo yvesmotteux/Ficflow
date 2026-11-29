@@ -201,6 +201,7 @@ impl GuiHarness {
             background_refresh,
             notifier: notifier.clone(),
             request_gap: Duration::ZERO,
+            system_tray: false,
         };
         let app = FicflowApp::with_config(&ctx, config)
             .expect("FicflowApp::with_config failed in test harness");
@@ -231,6 +232,7 @@ impl GuiHarness {
             background_refresh: self.background_refresh,
             notifier: self.notifier.clone(),
             request_gap: Duration::ZERO,
+            system_tray: false,
         };
         self.app = FicflowApp::with_config(&self.ctx, config)
             .expect("FicflowApp::with_config failed on restart");
@@ -247,6 +249,13 @@ impl GuiHarness {
             ..Default::default()
         };
         let _ = self.run(raw_input);
+    }
+
+    pub fn step_output(&mut self) -> egui::FullOutput {
+        self.run(egui::RawInput {
+            max_texture_side: Some(8192),
+            ..Default::default()
+        })
     }
 
     pub fn step_with_close_request(&mut self) -> egui::FullOutput {

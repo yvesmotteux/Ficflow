@@ -7,6 +7,7 @@ mod window;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use chrono::{Duration as ChronoDuration, Utc};
@@ -50,8 +51,11 @@ use crate::infrastructure::persistence::database::connection::{
 use crate::infrastructure::persistence::epub_folder::EpubFolder;
 
 use super::ao3_account::Ao3Account;
+use super::background::{self, Control, ControlHandle, Wake};
 use super::chrome::FrameChrome;
-use super::desktop_notifications::{DesktopNotifier, SystemNotifier, inbox_notification};
+use super::desktop_notifications::{
+    DesktopNotification, DesktopNotifier, SystemNotifier, inbox_notification,
+};
 use super::library_cache::LibraryCache;
 use super::selection::{RowKey, Selection};
 use super::selection_controller::SelectionController;
@@ -112,6 +116,13 @@ pub struct FicflowApp {
     notifier: Arc<dyn DesktopNotifier>,
     inbox_requested: Arc<Mutex<Option<Option<String>>>>,
     pending_activation_token: Option<String>,
+    window: Arc<Mutex<Option<egui::Context>>>,
+    window_focused: bool,
+    control: ControlHandle,
+    controls: Receiver<Control>,
+    system_tray: bool,
+    #[cfg(any(target_os = "linux", windows))]
+    tray: Option<super::tray::Tray>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -152,6 +163,7 @@ pub struct FicflowConfig {
     pub background_refresh: Option<RefreshSchedule>,
     pub notifier: Arc<dyn DesktopNotifier>,
     pub request_gap: Duration,
+    pub system_tray: bool,
 }
 
 impl Default for FicflowConfig {
@@ -167,22 +179,24 @@ impl Default for FicflowConfig {
             background_refresh: Some(RefreshSchedule::default()),
             notifier: Arc::new(SystemNotifier),
             request_gap: DEFAULT_MIN_REQUEST_GAP,
+            system_tray: true,
         }
     }
 }
 
 impl FicflowApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, InitError> {
-        Self::with_config(&cc.egui_ctx, FicflowConfig::default())
-    }
-
     /// `&egui::Context` (not `&CreationContext`) so headless tests can
     /// build the app without an eframe runtime. The worker thread
     /// opens its own connection to the same `db_path` since
     /// `Connection: !Send`.
     pub fn with_config(ctx: &egui::Context, config: FicflowConfig) -> Result<Self, InitError> {
-        theme::install_fonts(ctx);
-        let mut app_config = AppConfig::load();
+        let mut app = Self::without_window(config)?;
+        app.attach_window(ctx);
+        Ok(app)
+    }
+
+    pub fn without_window(config: FicflowConfig) -> Result<Self, InitError> {
+        let app_config = AppConfig::load();
         let db_path = match &config.db_path {
             Some(path) => path.clone(),
             None => app_config
@@ -193,8 +207,6 @@ impl FicflowApp {
         let connection = open_configured_db(&db_path).map_err(InitError::Database)?;
         let cache = LibraryCache::load(&connection);
         let chrome = FrameChrome::new().map_err(InitError::Chrome)?;
-        app_config.text_zoom = config::set_zoom(ctx, app_config.text_zoom);
-        config::set_theme(ctx, app_config.theme);
         let sort = app_config.default_sort;
         let current_view = app_config
             .last_view
@@ -213,7 +225,11 @@ impl FicflowApp {
             app_config.background_checks,
             app_config.backup_epubs,
         );
+        let window = Arc::new(Mutex::new(None));
+        let (control_tx, controls) = mpsc::channel();
         let mut app = Self {
+            control: ControlHandle::new(control_tx, Arc::clone(&window)),
+            controls,
             connection,
             epubs: EpubFolder::for_library(&db_path),
             current_db_path: db_path,
@@ -240,12 +256,142 @@ impl FicflowApp {
             notifier: config.notifier,
             inbox_requested: Arc::new(Mutex::new(None)),
             pending_activation_token: None,
+            window,
+            window_focused: false,
+            system_tray: config.system_tray,
+            #[cfg(any(target_os = "linux", windows))]
+            tray: None,
         };
+        app.update_tray();
         // Restoring straight into a shelf view skips the sidebar's
         // prev/post diff (see `paint_sidebar`) that normally populates
         // `shelf_members` on a view change, so do it explicitly here.
         app.refresh_shelf_members();
         Ok(app)
+    }
+
+    pub fn attach_window(&mut self, ctx: &egui::Context) {
+        theme::install_fonts(ctx);
+        self.config.text_zoom = config::set_zoom(ctx, self.config.text_zoom);
+        config::set_theme(ctx, self.config.theme);
+        self.chrome.forget_textures();
+        self.initial_window_state_applied = false;
+        self.toasts.dismiss_all_toasts();
+        *self.window.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctx.clone());
+    }
+
+    pub fn detach_window(&mut self) {
+        *self.window.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.window_focused = false;
+    }
+
+    pub fn has_window(&self) -> bool {
+        self.window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    pub fn control(&self) -> ControlHandle {
+        self.control.clone()
+    }
+
+    pub fn keeps_running_in_background(&self) -> bool {
+        background::SUPPORTED
+            && self.config.run_in_background
+            && !self.quit_confirmed
+            && self.can_be_reopened()
+    }
+
+    pub fn set_run_in_background(&mut self, enabled: bool) {
+        self.config.run_in_background = enabled;
+        self.update_tray();
+        self.save_config();
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn update_tray(&mut self) {
+        let wanted = self.system_tray && self.config.run_in_background;
+        if wanted && self.tray.is_none() {
+            self.tray = super::tray::Tray::spawn(self.control());
+        } else if !wanted {
+            self.tray = None;
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn update_tray(&mut self) {}
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn can_be_reopened(&self) -> bool {
+        !self.system_tray || self.tray.is_some()
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn can_be_reopened(&self) -> bool {
+        false
+    }
+
+    pub fn went_to_background(&mut self) {
+        if self.config.background_hint_shown {
+            return;
+        }
+        self.config.background_hint_shown = true;
+        self.save_config();
+        let control = self.control();
+        self.notifier.notify(
+            DesktopNotification {
+                summary: "Ficflow is still running".into(),
+                body: "It keeps checking for updates in the background. Use its tray icon \
+                    to open it again or to quit."
+                    .into(),
+            },
+            Box::new(move |_| control.send(Control::Show)),
+        );
+    }
+
+    pub fn wait_without_window(&mut self, timeout: Duration) -> Wake {
+        match self.controls.recv_timeout(timeout) {
+            Ok(Control::Show) => Wake::OpenWindow,
+            Ok(Control::Quit) if self.task_executor.has_running() => {
+                self.active_modal = ActiveModal::ConfirmQuit;
+                Wake::OpenWindow
+            }
+            Ok(Control::Quit) | Err(RecvTimeoutError::Disconnected) => {
+                self.quit_confirmed = true;
+                Wake::Quit
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                self.background_tick();
+                Wake::Stay
+            }
+        }
+    }
+
+    fn handle_controls(&mut self, ctx: &egui::Context) {
+        while let Ok(control) = self.controls.try_recv() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if control == Control::Quit {
+                if self.task_executor.has_running() {
+                    self.active_modal = ActiveModal::ConfirmQuit;
+                } else {
+                    self.quit_confirmed = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    pub fn before_exit(&self) {
+        self.checkpoint_wal();
+    }
+
+    pub fn background_tick(&mut self) {
+        self.ao3_account.poll();
+        self.maybe_sync_marked_for_later();
+        self.maybe_check_subscriptions();
+        self.drain_worker_events();
     }
 
     // ---- Read-only accessors ----
@@ -577,21 +723,20 @@ impl FicflowApp {
         self.save_config();
     }
 
-    fn notify_inbox(&self, ctx: &egui::Context, messages: &[InboxMessage]) {
-        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
-        if !self.config.desktop_notifications || focused {
+    fn notify_inbox(&self, messages: &[InboxMessage]) {
+        if !self.config.desktop_notifications || self.window_focused {
             return;
         }
         let Some(notification) = inbox_notification(messages) else {
             return;
         };
         let requested = Arc::clone(&self.inbox_requested);
-        let ctx = ctx.clone();
+        let control = self.control();
         self.notifier.notify(
             notification,
             Box::new(move |token| {
                 *requested.lock().unwrap_or_else(|e| e.into_inner()) = Some(token);
-                ctx.request_repaint();
+                control.send(Control::Show);
             }),
         );
     }

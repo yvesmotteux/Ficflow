@@ -68,6 +68,10 @@ impl FrameChrome {
         Ok(Self { tree, atlas: None })
     }
 
+    pub fn forget_textures(&mut self) {
+        self.atlas = None;
+    }
+
     pub fn content_rect(&self, screen: Rect) -> Rect {
         Rect::from_min_max(
             Pos2::new(

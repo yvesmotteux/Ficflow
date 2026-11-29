@@ -27,6 +27,7 @@ pub struct SettingsOutcome {
     pub check_now: bool,
     pub import_subscriptions: Option<String>,
     pub marked_for_later_toggled: Option<bool>,
+    pub run_in_background_toggled: Option<bool>,
     pub open_epub_folder: bool,
 }
 
@@ -58,6 +59,7 @@ pub fn draw(
         check_now: false,
         import_subscriptions: None,
         marked_for_later_toggled: None,
+        run_in_background_toggled: None,
         open_epub_folder: false,
     };
     ui.horizontal(|ui| {
@@ -148,6 +150,26 @@ fn draw_general(
             "Show a desktop notification when new chapters come out",
         )
         .changed();
+    if super::super::background::SUPPORTED {
+        let mut run_in_background = config.run_in_background;
+        if ui
+            .checkbox(
+                &mut run_in_background,
+                "Keep Ficflow running in the background when I close the window",
+            )
+            .changed()
+        {
+            outcome.run_in_background_toggled = Some(run_in_background);
+        }
+        ui.label(
+            RichText::new(
+                "Updates keep being checked and notified while the window is closed. \
+                    Open Ficflow again or quit it from its tray icon.",
+            )
+            .weak()
+            .italics(),
+        );
+    }
     ui.horizontal(|ui| {
         let checking = background.remaining > 0;
         if ui
