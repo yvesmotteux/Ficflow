@@ -35,10 +35,8 @@ pub fn plan_import(
     };
     let mut new_ids = Vec::new();
     for id in &ids {
-        match fanfiction_ops.get_fanfiction_by_id(*id) {
-            Ok(_) => {}
-            Err(FicflowError::NotFound { .. }) => new_ids.push(*id),
-            Err(e) => return Err(e),
+        if !is_in_library(fanfiction_ops, *id)? {
+            new_ids.push(*id);
         }
     }
     if limit.is_some_and(|limit| new_ids.len() > limit) {
@@ -48,4 +46,15 @@ pub fn plan_import(
     }
     let already = ids.len() - new_ids.len();
     Ok(ImportPlan::Add { new_ids, already })
+}
+
+pub(crate) fn is_in_library(
+    fanfiction_ops: &dyn FanfictionOps,
+    fic_id: u64,
+) -> Result<bool, FicflowError> {
+    match fanfiction_ops.get_fanfiction_by_id(fic_id) {
+        Ok(_) => Ok(true),
+        Err(FicflowError::NotFound { .. }) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
