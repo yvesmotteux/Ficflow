@@ -175,7 +175,7 @@ mod import_input {
 }
 
 mod subscriptions {
-    use ficflow::domain::subscription::SubscriptionTarget;
+    use ficflow::domain::subscription::{SubscriptionKind, SubscriptionTarget};
     use ficflow::interfaces::utils::url_parser::{author_subscription, parse_subscription};
 
     fn user(name: &str, pseud: Option<&str>) -> Option<SubscriptionTarget> {
@@ -195,15 +195,39 @@ mod subscriptions {
             "archiveofourown.org/users/KayleySayer/works",
         ] {
             assert_eq!(
-                parse_subscription(input),
+                parse_subscription(input, SubscriptionKind::User),
                 user("KayleySayer", None),
                 "{input}"
             );
         }
         assert_eq!(
-            parse_subscription("https://archiveofourown.org/users/writer/pseuds/Pen/works"),
+            parse_subscription(
+                "https://archiveofourown.org/users/writer/pseuds/Pen/works",
+                SubscriptionKind::User
+            ),
             user("writer", Some("Pen"))
         );
+    }
+
+    #[test]
+    fn a_collection_can_be_given_by_name_or_link() {
+        let collection = Some(SubscriptionTarget::Collection {
+            name: "HP_Yule_Bliss".to_string(),
+        });
+        assert_eq!(
+            parse_subscription("HP_Yule_Bliss", SubscriptionKind::Collection),
+            collection
+        );
+        for input in [
+            "https://archiveofourown.org/collections/HP_Yule_Bliss",
+            "archiveofourown.org/collections/HP_Yule_Bliss/works",
+        ] {
+            assert_eq!(
+                parse_subscription(input, SubscriptionKind::User),
+                collection,
+                "{input}"
+            );
+        }
     }
 
     #[test]
@@ -216,7 +240,11 @@ mod subscriptions {
             "https://archiveofourown.org/users/writer/bookmarks",
             "https://example.com/users/writer",
         ] {
-            assert_eq!(parse_subscription(input), None, "{input}");
+            assert_eq!(
+                parse_subscription(input, SubscriptionKind::User),
+                None,
+                "{input}"
+            );
         }
     }
 

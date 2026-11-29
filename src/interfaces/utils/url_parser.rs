@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::domain::subscription::SubscriptionTarget;
+use crate::domain::subscription::{SubscriptionKind, SubscriptionTarget};
 
 static WORK_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:archiveofourown\.org/|//)works/(\d+)(?:/|$)").expect("valid work URL regex")
@@ -111,12 +111,13 @@ pub fn marked_for_later_list(user: &str) -> Ao3List {
     )
 }
 
-pub fn parse_subscription(input: &str) -> Option<SubscriptionTarget> {
+pub fn parse_subscription(input: &str, bare_name: SubscriptionKind) -> Option<SubscriptionTarget> {
     let input = input.trim();
     if is_username(input) {
-        return Some(SubscriptionTarget::User {
-            name: input.to_string(),
-            pseud: None,
+        let name = input.to_string();
+        return Some(match bare_name {
+            SubscriptionKind::User => SubscriptionTarget::User { name, pseud: None },
+            SubscriptionKind::Collection => SubscriptionTarget::Collection { name },
         });
     }
     match parse_import_input(input) {
@@ -133,6 +134,9 @@ pub fn parse_subscription(input: &str) -> Option<SubscriptionTarget> {
                 ["users", user, "pseuds", pseud, "works"] => Some(SubscriptionTarget::User {
                     name: user.to_string(),
                     pseud: Some(pseud.to_string()),
+                }),
+                ["collections", name, "works"] => Some(SubscriptionTarget::Collection {
+                    name: name.to_string(),
                 }),
                 _ => None,
             }
