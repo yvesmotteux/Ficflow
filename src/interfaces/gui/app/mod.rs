@@ -1016,6 +1016,7 @@ impl FicflowApp {
                 self.active_modal = ActiveModal::AutoShelf(AutoShelfState::prefilled(field, value));
                 return;
             }
+            Outcome::Subscribe(target) => return self.subscribe_to(target),
         };
         if let Err(err) = result {
             self.toasts.error(format!("Couldn't {}: {}", action, err));

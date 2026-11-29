@@ -14,6 +14,7 @@ use crate::domain::fanfiction::{
     ArchiveWarnings, Categories, Fanfiction, Rating, ReadingStatus, UserRating,
 };
 use crate::domain::shelf::Shelf;
+use crate::domain::subscription::{Subscription, SubscriptionTarget};
 
 use super::super::format::{ao3_work_url, format_status, relative_time};
 use super::super::theme;
@@ -21,12 +22,14 @@ use super::super::widgets::shelves_dropdown::{self, DropdownOutcome};
 use super::super::widgets::star_rating;
 use super::modals::shelf_modals::ClauseFieldKind;
 use crate::interfaces::utils::formatter::format_thousands;
+use crate::interfaces::utils::url_parser::author_subscription;
 
 pub struct DetailsState<'a> {
     pub fic: &'a Fanfiction,
     pub all_shelves: &'a [Shelf],
     pub selection_shelf_ids: &'a HashSet<u64>,
     pub has_epub: bool,
+    pub subscriptions: &'a [Subscription],
 }
 
 /// At most one outcome per frame — the panel's controls are
@@ -46,6 +49,7 @@ pub enum Outcome {
     RequestRefresh,
     OpenEpub,
     CreateAutoShelfFromTag(ClauseFieldKind, String),
+    Subscribe(SubscriptionTarget),
 }
 
 impl Outcome {
@@ -62,6 +66,7 @@ pub fn draw(ui: &mut Ui, state: DetailsState<'_>) -> Outcome {
         all_shelves,
         selection_shelf_ids,
         has_epub,
+        subscriptions,
     } = state;
 
     let mut outcome = Outcome::None;
@@ -108,7 +113,7 @@ pub fn draw(ui: &mut Ui, state: DetailsState<'_>) -> Outcome {
         .show_separator_line(true)
         .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 8)))
         .show(ui, |ui| {
-            outcome.replace_with(draw_header(ui, fic, has_epub));
+            outcome.replace_with(draw_header(ui, fic, has_epub, subscriptions));
         });
 
     // Central scrollable: AO3 Metadata.
@@ -129,7 +134,12 @@ pub fn draw(ui: &mut Ui, state: DetailsState<'_>) -> Outcome {
 // Header — title, author with AO3-author link, full fic URL
 // ---------------------------------------------------------------------------
 
-fn draw_header(ui: &mut Ui, fic: &Fanfiction, has_epub: bool) -> Outcome {
+fn draw_header(
+    ui: &mut Ui,
+    fic: &Fanfiction,
+    has_epub: bool,
+    subscriptions: &[Subscription],
+) -> Outcome {
     let mut outcome = Outcome::None;
     ui.horizontal_wrapped(|ui| {
         let mut title = RichText::new(&fic.title).heading().strong();
@@ -164,12 +174,30 @@ fn draw_header(ui: &mut Ui, fic: &Fanfiction, has_epub: bool) -> Outcome {
             if i > 0 {
                 ui.label(",");
             }
+            let target = author_subscription(author);
+            let subscribed = target
+                .as_ref()
+                .is_some_and(|target| subscriptions.iter().any(|s| &s.target == target));
             let resp = ui.add(egui::Label::new(author).sense(Sense::click()));
             resp.context_menu(|ui| {
                 if ui.button("Create auto-shelf from this author").clicked() {
                     outcome =
                         Outcome::CreateAutoShelfFromTag(ClauseFieldKind::Author, author.clone());
                     ui.close();
+                }
+                if let Some(target) = &target {
+                    let label = if subscribed {
+                        "Subscribed to this author"
+                    } else {
+                        "Subscribe to this author"
+                    };
+                    if ui
+                        .add_enabled(!subscribed, egui::Button::new(label))
+                        .clicked()
+                    {
+                        outcome = Outcome::Subscribe(target.clone());
+                        ui.close();
+                    }
                 }
             });
             let orphaned = author == "orphan_account" || author.ends_with(" (orphan_account)");
@@ -179,6 +207,19 @@ fn draw_header(ui: &mut Ui, fic: &Fanfiction, has_epub: bool) -> Outcome {
                     "\u{2197}",
                     format!("https://archiveofourown.org/users/{}/works", author),
                 );
+            }
+            if let Some(target) = target {
+                let bell = ui.add_enabled(!subscribed, egui::Button::new("\u{1F514}").small());
+                let bell = if subscribed {
+                    bell.on_disabled_hover_text(format!("Subscribed to {author}"))
+                } else {
+                    bell.on_hover_text(format!(
+                        "Subscribe to {author}: their new works will be added"
+                    ))
+                };
+                if bell.clicked() {
+                    outcome = Outcome::Subscribe(target);
+                }
             }
         }
     });

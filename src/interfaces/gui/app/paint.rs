@@ -200,6 +200,7 @@ impl FicflowApp {
                         all_shelves: &assignable_shelves,
                         selection_shelf_ids: &self.cache.selection_shelf_ids,
                         has_epub: self.epubs.has(fic.id),
+                        subscriptions: &self.cache.subscriptions,
                     },
                 );
             });
