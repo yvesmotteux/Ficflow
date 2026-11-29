@@ -10,10 +10,13 @@ pub enum Outcome {
     Open { message_id: u64, url: String },
     ShowInLibrary { message_id: u64, fic_id: u64 },
     OpenEpub { message_id: u64, fic_id: u64 },
+    AddToLibrary { message_id: u64, fic_id: u64 },
     Delete(u64),
     MarkAllRead,
     ClearAll,
 }
+
+static NO_FANDOMS: Vec<String> = Vec::new();
 
 pub fn draw(
     ui: &mut Ui,
@@ -113,6 +116,18 @@ fn message_row(
             let summary = format!("New work from your subscription: {subscription}");
             (fic_id, title, authors, fandoms, summary, Some(url))
         }
+        MessageContent::NewSeriesPart {
+            fic_id,
+            title,
+            authors,
+            series_title,
+            part,
+            ..
+        } => {
+            let url = ao3_work_url(*fic_id, None);
+            let summary = format!("New part {part} of the series {series_title}");
+            (fic_id, title, authors, &NO_FANDOMS, summary, Some(url))
+        }
         MessageContent::RemovedFromAo3 {
             fic_id,
             title,
@@ -127,6 +142,8 @@ fn message_row(
             (fic_id, title, authors, fandoms, summary.to_string(), None)
         }
     };
+    let offer_add =
+        matches!(message.content, MessageContent::NewSeriesPart { .. }) && !in_library(*fic_id);
     let mut outcome = None;
     let unread_color = ui.visuals().selection.bg_fill;
 
@@ -142,7 +159,9 @@ fn message_row(
                 ui.label(summary);
                 ui.label(RichText::new(relative_time(message.created_at, now)).weak());
             });
-            ui.label(RichText::new(fandoms.join(", ")).weak().small());
+            if !fandoms.is_empty() {
+                ui.label(RichText::new(fandoms.join(", ")).weak().small());
+            }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
@@ -151,6 +170,12 @@ fn message_row(
                 .clicked()
             {
                 outcome = Some(Outcome::Delete(message.id));
+            }
+            if offer_add && ui.button("Add to library").clicked() {
+                outcome = Some(Outcome::AddToLibrary {
+                    message_id: message.id,
+                    fic_id: *fic_id,
+                });
             }
             if in_library(*fic_id) && ui.button("Show in library").clicked() {
                 outcome = Some(Outcome::ShowInLibrary {

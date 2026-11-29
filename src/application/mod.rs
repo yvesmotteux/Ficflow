@@ -23,6 +23,7 @@ pub mod add_fic;
 pub mod add_to_shelf;
 pub mod background_refresh;
 pub mod backup_epub;
+pub mod check_series_updates;
 pub mod check_subscription;
 pub mod check_updates;
 pub mod clear_inbox;

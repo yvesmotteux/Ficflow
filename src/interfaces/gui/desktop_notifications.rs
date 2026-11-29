@@ -150,6 +150,16 @@ pub fn inbox_notification(messages: &[InboxMessage]) -> Option<DesktopNotificati
                 format!("New work: {title}"),
                 format!("by {}, from {subscription}", authors.join(", ")),
             )),
+            MessageContent::NewSeriesPart {
+                title,
+                series_title,
+                part,
+                ..
+            } => Some((
+                title.as_str(),
+                format!("New part of {series_title}"),
+                format!("Part {part}: {title}"),
+            )),
             MessageContent::RemovedFromAo3 { .. } => None,
         })
         .collect();

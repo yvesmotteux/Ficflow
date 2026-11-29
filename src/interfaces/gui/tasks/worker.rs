@@ -11,14 +11,16 @@ use chrono::Utc;
 use crate::application::add_fic::add_fanfiction;
 use crate::application::background_refresh::{BackgroundRefresher, FailureReport, RefreshSchedule};
 use crate::application::backup_epub::backup_epub;
+use crate::application::check_series_updates::check_series_updates;
 use crate::application::check_subscription::{announce_from_subscription, plan_subscription_check};
 use crate::application::check_updates::check_fic_updates;
 use crate::application::import_fics::{ImportFrom, ImportPlan, plan_import};
 use crate::application::list_fics::list_fics;
+use crate::application::list_series::list_series;
 use crate::application::list_subscriptions::list_subscriptions;
-use crate::application::sync_series::sync_series;
 use crate::domain::fanfiction::{Fanfiction, FanfictionFetcher};
 use crate::domain::inbox::MessageContent;
+use crate::domain::subscription::SubscriptionTarget;
 use crate::error::FicflowError;
 use crate::infrastructure::SqliteRepository;
 use crate::infrastructure::external::ao3::ao3_client::DEFAULT_MIN_REQUEST_GAP;
@@ -232,10 +234,15 @@ pub fn run(
                 }
             }
             WorkerCommand::RefreshSeries { task_id, series_id } => {
-                let outcome =
-                    catch_unwind(AssertUnwindSafe(|| sync_series(&fetcher, &repo, series_id)))
-                        .unwrap_or_else(|payload| Err(panic_to_error(payload)))
-                        .map(|series| series.title);
+                let announce = !subscribed_series(&repo).contains(&series_id);
+                let outcome = catch_unwind(AssertUnwindSafe(|| {
+                    check_series_updates(&fetcher, &repo, &repo, &repo, series_id, announce)
+                }))
+                .unwrap_or_else(|payload| Err(panic_to_error(payload)))
+                .map(|(series, messages)| {
+                    lock(&shared.new_messages).extend(messages);
+                    series.title
+                });
                 if record(&shared, task_id, outcome).is_some() {
                     shared.library_changed.store(true, Ordering::Relaxed);
                 }
@@ -425,7 +432,7 @@ impl Background {
         };
         let Some(fic_id) = next else {
             self.finish_sweep(shared);
-            return false;
+            return self.is_on(shared) && self.run_next_series(fetcher, repo, shared);
         };
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             check_fic_updates(fetcher, repo, repo, repo, fic_id)
@@ -455,6 +462,38 @@ impl Background {
         true
     }
 
+    fn run_next_series(
+        &mut self,
+        fetcher: &Ao3Fetcher,
+        repo: &SqliteRepository<'_>,
+        shared: &WorkerShared,
+    ) -> bool {
+        let series = list_series(repo).unwrap_or_default();
+        let subscribed = subscribed_series(repo);
+        let Some(series_id) = self
+            .refresher
+            .next_series_due(&series, &subscribed, Utc::now())
+        else {
+            return false;
+        };
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            check_series_updates(fetcher, repo, repo, repo, series_id, true)
+        }))
+        .unwrap_or_else(|payload| Err(panic_to_error(payload)));
+        match outcome {
+            Ok((_, messages)) => {
+                lock(&shared.new_messages).extend(messages);
+                shared.library_changed.store(true, Ordering::Relaxed);
+            }
+            Err(err) => {
+                if let Some(report) = self.refresher.record_series_failure(&err, Utc::now()) {
+                    surface_failure(shared, &[], report);
+                }
+            }
+        }
+        true
+    }
+
     fn finish_sweep(&mut self, shared: &WorkerShared) {
         if self.refresher.sweep_remaining() > 0 {
             return;
@@ -471,6 +510,17 @@ impl Background {
     fn publish_status(&self, shared: &WorkerShared) {
         lock(&shared.background).remaining = self.refresher.sweep_remaining();
     }
+}
+
+fn subscribed_series(repo: &SqliteRepository<'_>) -> Vec<u64> {
+    list_subscriptions(repo)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|subscription| match subscription.target {
+            SubscriptionTarget::Series { id } => Some(id),
+            _ => None,
+        })
+        .collect()
 }
 
 fn surface_failure(shared: &WorkerShared, fics: &[Fanfiction], report: FailureReport) {
