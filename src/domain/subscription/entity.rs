@@ -5,13 +5,15 @@ pub enum SubscriptionKind {
     User,
     Collection,
     Series,
+    Search,
 }
 
 impl SubscriptionKind {
-    pub const ALL: [SubscriptionKind; 3] = [
+    pub const ALL: [SubscriptionKind; 4] = [
         SubscriptionKind::User,
         SubscriptionKind::Collection,
         SubscriptionKind::Series,
+        SubscriptionKind::Search,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -19,6 +21,7 @@ impl SubscriptionKind {
             SubscriptionKind::User => "user",
             SubscriptionKind::Collection => "collection",
             SubscriptionKind::Series => "series",
+            SubscriptionKind::Search => "search",
         }
     }
 }
@@ -28,6 +31,7 @@ pub enum SubscriptionTarget {
     User { name: String, pseud: Option<String> },
     Collection { name: String },
     Series { id: u64 },
+    Search { path: String },
 }
 
 impl SubscriptionTarget {
@@ -36,6 +40,7 @@ impl SubscriptionTarget {
             SubscriptionTarget::User { .. } => SubscriptionKind::User,
             SubscriptionTarget::Collection { .. } => SubscriptionKind::Collection,
             SubscriptionTarget::Series { .. } => SubscriptionKind::Series,
+            SubscriptionTarget::Search { .. } => SubscriptionKind::Search,
         }
     }
 
@@ -48,6 +53,7 @@ impl SubscriptionTarget {
             } => format!("{name}/{pseud}"),
             SubscriptionTarget::Collection { name } => name.clone(),
             SubscriptionTarget::Series { id } => id.to_string(),
+            SubscriptionTarget::Search { path } => path.clone(),
         }
     }
 
@@ -67,6 +73,9 @@ impl SubscriptionTarget {
                 name: key.to_string(),
             }),
             "series" => key.parse().ok().map(|id| SubscriptionTarget::Series { id }),
+            "search" => Some(SubscriptionTarget::Search {
+                path: key.to_string(),
+            }),
             _ => None,
         }
     }
@@ -80,6 +89,7 @@ impl SubscriptionTarget {
             } => format!("Works by {pseud} ({name})"),
             SubscriptionTarget::Collection { name } => format!("Collection {name}"),
             SubscriptionTarget::Series { id } => format!("Series {id}"),
+            SubscriptionTarget::Search { .. } => "AO3 search".to_string(),
         }
     }
 
@@ -92,6 +102,7 @@ impl SubscriptionTarget {
             } => format!("/users/{name}/pseuds/{pseud}/works"),
             SubscriptionTarget::Collection { name } => format!("/collections/{name}/works"),
             SubscriptionTarget::Series { id } => format!("/series/{id}"),
+            SubscriptionTarget::Search { path } => sorted_by_update(path),
         }
     }
 }
@@ -116,7 +127,24 @@ impl Subscription {
     pub fn label(&self) -> String {
         match (&self.target, &self.title) {
             (SubscriptionTarget::Series { .. }, Some(title)) => format!("Series {title}"),
+            (SubscriptionTarget::Search { .. }, Some(title)) => format!("Search: {title}"),
             _ => self.target.label(),
         }
     }
+}
+
+const SORT_KEYS: [&str; 2] = ["work_search[sort_column]", "work_search%5Bsort_column%5D"];
+
+fn sorted_by_update(path: &str) -> String {
+    let (base, query) = path.split_once('?').unwrap_or((path, ""));
+    let mut params: Vec<&str> = query
+        .split('&')
+        .filter(|param| !param.is_empty())
+        .filter(|param| {
+            let key = param.split_once('=').map_or(*param, |(key, _)| key);
+            !SORT_KEYS.contains(&key) && key != "page"
+        })
+        .collect();
+    params.push("work_search[sort_column]=revised_at");
+    format!("{base}?{}", params.join("&"))
 }

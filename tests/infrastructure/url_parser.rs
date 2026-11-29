@@ -176,7 +176,9 @@ mod import_input {
 
 mod subscriptions {
     use ficflow::domain::subscription::{SubscriptionKind, SubscriptionTarget};
-    use ficflow::interfaces::utils::url_parser::{author_subscription, parse_subscription};
+    use ficflow::interfaces::utils::url_parser::{
+        author_subscription, parse_subscription, search_label,
+    };
 
     fn user(name: &str, pseud: Option<&str>) -> Option<SubscriptionTarget> {
         Some(SubscriptionTarget::User {
@@ -247,6 +249,75 @@ mod subscriptions {
         assert_eq!(
             parse_subscription("Tiny_Tales", SubscriptionKind::Series),
             None
+        );
+    }
+
+    fn search(path: &str) -> Option<SubscriptionTarget> {
+        Some(SubscriptionTarget::Search {
+            path: path.to_string(),
+        })
+    }
+
+    #[test]
+    fn searches_and_filtered_lists_are_search_subscriptions() {
+        for (input, path) in [
+            (
+                "https://archiveofourown.org/works/search?work_search%5Bquery%5D=wings",
+                "/works/search?work_search%5Bquery%5D=wings",
+            ),
+            (
+                "https://archiveofourown.org/tags/Wingfic/works",
+                "/tags/Wingfic/works",
+            ),
+            (
+                "https://archiveofourown.org/works?tag_id=Wingfic&work_search%5Bcomplete%5D=T",
+                "/works?tag_id=Wingfic&work_search%5Bcomplete%5D=T",
+            ),
+            (
+                "https://archiveofourown.org/collections/Yule/works?tag_id=Fluff",
+                "/collections/Yule/works?tag_id=Fluff",
+            ),
+        ] {
+            assert_eq!(
+                parse_subscription(input, SubscriptionKind::User),
+                search(path),
+                "{input}"
+            );
+        }
+        assert_eq!(parse_subscription("wings", SubscriptionKind::Search), None);
+    }
+
+    #[test]
+    fn a_search_is_named_after_what_it_looks_for() {
+        assert_eq!(
+            search_label(
+                "/works/search?work_search%5Bquery%5D=angel+wings&work_search%5Bfandom_names%5D=Hazbin+Hotel"
+            ),
+            "angel wings \u{00B7} Hazbin Hotel"
+        );
+        assert_eq!(search_label("/tags/Wingfic/works"), "Wingfic");
+        assert_eq!(
+            search_label("/works?work_search%5Bcomplete%5D=T"),
+            "AO3 search"
+        );
+    }
+
+    #[test]
+    fn searches_are_always_read_newest_updated_first() {
+        let target = SubscriptionTarget::Search {
+            path: "/works/search?work_search%5Bquery%5D=wings&work_search%5Bsort_column%5D=hits&page=3"
+                .to_string(),
+        };
+        assert_eq!(
+            target.list_path(),
+            "/works/search?work_search%5Bquery%5D=wings&work_search[sort_column]=revised_at"
+        );
+        let tag = SubscriptionTarget::Search {
+            path: "/tags/Wingfic/works".to_string(),
+        };
+        assert_eq!(
+            tag.list_path(),
+            "/tags/Wingfic/works?work_search[sort_column]=revised_at"
         );
     }
 

@@ -3,7 +3,7 @@ use egui::{Context, RichText};
 use super::super::super::theme;
 use super::{ModalOutcome, action_row, show_modal};
 use crate::domain::subscription::{SubscriptionKind, SubscriptionTarget};
-use crate::interfaces::utils::url_parser::parse_subscription;
+use crate::interfaces::utils::url_parser::{parse_subscription, search_label};
 
 pub struct NewSubscriptionState {
     pub input: String,
@@ -33,6 +33,10 @@ pub fn draw_new(
             SubscriptionKind::User => "Author name, or a link to their profile or works:",
             SubscriptionKind::Collection => "Collection name, or a link to it:",
             SubscriptionKind::Series => "Series number, or a link to it:",
+            SubscriptionKind::Search => {
+                "Link to AO3 search results or a tag's works (set up the search on AO3, \
+                 then paste the link here):"
+            }
         });
         let resp = ui.text_edit_singleline(&mut state.input);
         if !resp.has_focus() && state.input.is_empty() {
@@ -46,12 +50,23 @@ pub fn draw_new(
             state.kind = target.kind();
         }
         match &target {
+            Some(SubscriptionTarget::Search { path }) => {
+                ui.label(RichText::new(format!("Search: {}", search_label(path))).weak());
+                ui.label(
+                    RichText::new(
+                        "Broad searches can bring in a lot of works: you'll be asked \
+                         before more than 100 are added at once.",
+                    )
+                    .weak()
+                    .small(),
+                );
+            }
             Some(target) => {
                 ui.label(RichText::new(target.label()).weak());
             }
             None if !trimmed.is_empty() => {
                 ui.label(
-                    RichText::new("Not an AO3 author, collection or series")
+                    RichText::new("Not an AO3 author, collection, series or search")
                         .color(theme::error(ui.visuals())),
                 );
             }
@@ -69,6 +84,7 @@ fn kind_name(kind: SubscriptionKind) -> &'static str {
         SubscriptionKind::User => "Author",
         SubscriptionKind::Collection => "Collection",
         SubscriptionKind::Series => "Series",
+        SubscriptionKind::Search => "AO3 search",
     }
 }
 
