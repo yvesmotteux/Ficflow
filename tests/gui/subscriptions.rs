@@ -407,4 +407,51 @@ mod tests {
         let repo = SqliteRepository::new(&h.conn);
         assert_eq!(repo.list_fanfictions().unwrap().len(), 42);
     }
+
+    #[test]
+    fn a_collection_subscription_asks_before_importing_a_big_collection() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        let path = "/collections/HP_Yule_Bliss_Parent_Collection/works";
+        server.mock(|when, then| {
+            when.method(GET).path(path).query_param("page", "2");
+            then.status(200).body(r#"<div id="main"></div>"#);
+        });
+        let page = serve_pages(&server, path, &["collection_big"]);
+        let mut h = fresh_harness(&server);
+        let collection = SubscriptionTarget::Collection {
+            name: "HP_Yule_Bliss_Parent_Collection".to_string(),
+        };
+
+        h.app.subscribe_to(collection.clone());
+        assert!(wait_until(&mut h, 400, |h| subscription_task(h)
+            .is_some_and(|t| matches!(
+                t.status,
+                TaskStatus::NeedsConfirmation(_)
+            ))));
+        match subscription_task(&h).unwrap().status {
+            TaskStatus::NeedsConfirmation(message) => assert_eq!(
+                message,
+                "Collection HP_Yule_Bliss_Parent_Collection has 112 fics. \
+                 Adding them all would take about 8 min."
+            ),
+            other => panic!("expected a confirmation request, got {other:?}"),
+        }
+
+        h.app.confirm_import(subscription_task(&h).unwrap().id);
+        assert!(h.wait_for_tasks(2000));
+
+        assert_eq!(h.app.fics().len(), 20);
+        assert!(h.app.inbox_messages().is_empty());
+        assert!(h.app.is_subscribed(&collection));
+        assert_eq!(stored_watermark(&h).map(|w| w.day), Some(day(2026, 9, 21)));
+
+        let id = h.app.subscriptions()[0].id;
+        h.app.check_subscription_now(id);
+        assert!(wait_until(&mut h, 400, |h| page[0].calls() == 3 && !checking(h)));
+        settle(&mut h);
+
+        assert_eq!(h.app.fics().len(), 20);
+        assert!(new_work_messages(&h).is_empty());
+    }
 }
