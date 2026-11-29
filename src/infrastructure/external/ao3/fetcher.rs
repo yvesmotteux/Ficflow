@@ -2,6 +2,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
+
 use crate::domain::fanfiction::{Fanfiction, FanfictionFetcher, WorkList};
 use crate::domain::series::Series;
 use crate::error::FicflowError;
@@ -189,6 +191,35 @@ fn retryable(err: &FicflowError) -> bool {
     }
 }
 
+impl Ao3Fetcher {
+    fn walk_list(
+        &self,
+        list_path: &str,
+        done: impl Fn(&WorkList, &parser::WorkListPage) -> bool,
+    ) -> Result<WorkList, FicflowError> {
+        let mut list = WorkList::default();
+        let mut next = Some(list_path.to_string());
+        while let Some(path) = next {
+            let page = self.with_retries(|base_url| {
+                let html = self.get(&path, base_url, FicflowError::LoginRequired)?;
+                Ok(parser::parse_work_list(&html))
+            })?;
+            list.total = list.total.or(page.total);
+            list.updated.extend(page.updated.iter().copied());
+            for id in &page.ids {
+                if !list.ids.contains(id) {
+                    list.ids.push(*id);
+                }
+            }
+            if done(&list, &page) {
+                break;
+            }
+            next = page.next_path;
+        }
+        Ok(list)
+    }
+}
+
 impl FanfictionFetcher for Ao3Fetcher {
     fn fetch_fanfiction(&self, fic_id: u64) -> Result<Fanfiction, FicflowError> {
         let path = format!("/works/{fic_id}");
@@ -199,25 +230,19 @@ impl FanfictionFetcher for Ao3Fetcher {
     }
 
     fn fetch_work_ids(&self, list_path: &str, limit: usize) -> Result<WorkList, FicflowError> {
-        let mut list = WorkList::default();
-        let mut next = Some(list_path.to_string());
-        while let Some(path) = next {
-            let page = self.with_retries(|base_url| {
-                let html = self.get(&path, base_url, FicflowError::LoginRequired)?;
-                Ok(parser::parse_work_list(&html))
-            })?;
-            list.total = list.total.or(page.total);
-            for id in page.ids {
-                if !list.ids.contains(&id) {
-                    list.ids.push(id);
-                }
-            }
-            if list.total.unwrap_or(list.ids.len()) > limit || list.ids.len() > limit {
-                break;
-            }
-            next = page.next_path;
-        }
-        Ok(list)
+        self.walk_list(list_path, |list, _| {
+            list.total.unwrap_or(list.ids.len()) > limit || list.ids.len() > limit
+        })
+    }
+
+    fn fetch_work_ids_since(
+        &self,
+        list_path: &str,
+        since: DateTime<Utc>,
+    ) -> Result<WorkList, FicflowError> {
+        self.walk_list(list_path, |_, page| {
+            page.oldest_update().is_none_or(|oldest| oldest < since)
+        })
     }
 
     fn fetch_series(&self, series_id: u64) -> Result<Series, FicflowError> {

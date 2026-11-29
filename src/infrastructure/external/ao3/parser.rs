@@ -37,6 +37,13 @@ pub struct WorkListPage {
     pub ids: Vec<u64>,
     pub total: Option<usize>,
     pub next_path: Option<String>,
+    pub updated: Vec<(u64, DateTime<Utc>)>,
+}
+
+impl WorkListPage {
+    pub fn oldest_update(&self) -> Option<DateTime<Utc>> {
+        self.updated.iter().map(|(_, date)| *date).min()
+    }
 }
 
 pub fn parse_work_list(html: &str) -> WorkListPage {
@@ -55,10 +62,28 @@ pub fn parse_work_list(html: &str) -> WorkListPage {
     });
     let series_total = first_text(&doc, selector!("#main dl.stats dd.works"))
         .and_then(|text| text.replace(',', "").parse().ok());
+    let updated = doc
+        .select(selector!("#main li.blurb"))
+        .filter_map(|blurb| {
+            let href = blurb
+                .select(selector!(".heading a[href]"))
+                .next()?
+                .value()
+                .attr("href")?;
+            let id = WORK_PATH_REGEX.captures(href)?[1].parse().ok()?;
+            let date = blurb.select(selector!("p.datetime")).next()?;
+            let date = NaiveDate::parse_from_str(text_of(date).trim(), "%d %b %Y")
+                .ok()?
+                .and_hms_opt(0, 0, 0)?
+                .and_utc();
+            Some((id, date))
+        })
+        .collect();
     WorkListPage {
         ids,
         total: heading_total.or(series_total),
         next_path: next_path(&doc),
+        updated,
     }
 }
 
