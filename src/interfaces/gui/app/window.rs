@@ -46,6 +46,7 @@ impl FicflowApp {
     pub(super) fn handle_close_request(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested())
             && !self.quit_confirmed
+            && !self.keeps_running_in_background()
             && self.task_executor.has_running()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

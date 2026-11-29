@@ -30,6 +30,7 @@ impl FicflowApp {
         self.handle_shortcuts(&ctx);
         self.window_focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
         self.background_tick();
+        self.handle_controls(&ctx);
         self.open_inbox_if_requested(&ctx);
         let on_settings = matches!(self.current_view, View::Settings);
         if on_settings && !self.was_on_settings {
@@ -364,6 +365,9 @@ impl FicflowApp {
                         &mut self.ao3_account,
                         &self.task_executor.background_status(),
                     );
+                    if let Some(enabled) = outcome.run_in_background_toggled {
+                        self.set_run_in_background(enabled);
+                    }
                     if outcome.config_changed {
                         self.task_executor
                             .set_background_enabled(self.config.background_checks);

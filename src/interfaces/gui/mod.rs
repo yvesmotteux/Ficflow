@@ -2,6 +2,7 @@ mod ao3_account;
 pub mod app;
 mod assets;
 mod auto_shelf;
+pub mod background;
 mod chrome;
 mod config;
 pub mod desktop_notifications;
@@ -21,13 +22,17 @@ mod window_activation;
 use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::time::Duration;
 
 pub use app::{FicflowApp, FicflowConfig, InitError};
+pub use background::{Control, ControlHandle, Wake};
 pub use config::{AppConfig, ColumnKey, SortDirection, SortPref, ThemeChoice};
 pub use desktop_notifications::{DesktopNotification, DesktopNotifier};
 pub use selection::{RowKey, Selection};
 pub use tasks::{IMPORT_LIMIT, ImportSource, TaskKind, TaskState, TaskStatus};
 pub use view::View;
+
+const BACKGROUND_TICK: Duration = Duration::from_secs(30);
 
 pub fn run_gui() -> ExitCode {
     let app = match FicflowApp::without_window(FicflowConfig::default()) {
@@ -37,13 +42,29 @@ pub fn run_gui() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let result = open_window(&app);
-    app.borrow_mut().detach_window();
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
+    let code = run_until_quit(&app);
+    app.borrow().before_exit();
+    code
+}
+
+fn run_until_quit(app: &Rc<RefCell<FicflowApp>>) -> ExitCode {
+    loop {
+        let result = open_window(app);
+        app.borrow_mut().detach_window();
+        if let Err(err) = result {
             log::error!("GUI failed to start: {}", err);
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
+        }
+        if !app.borrow().keeps_running_in_background() {
+            return ExitCode::SUCCESS;
+        }
+        app.borrow_mut().went_to_background();
+        loop {
+            match app.borrow_mut().wait_without_window(BACKGROUND_TICK) {
+                Wake::Stay => {}
+                Wake::OpenWindow => break,
+                Wake::Quit => return ExitCode::SUCCESS,
+            }
         }
     }
 }

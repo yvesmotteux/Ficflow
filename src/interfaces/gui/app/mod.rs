@@ -7,6 +7,7 @@ mod window;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use chrono::{Duration as ChronoDuration, Utc};
@@ -50,8 +51,11 @@ use crate::infrastructure::persistence::database::connection::{
 use crate::infrastructure::persistence::epub_folder::EpubFolder;
 
 use super::ao3_account::Ao3Account;
+use super::background::{self, Control, ControlHandle, Wake};
 use super::chrome::FrameChrome;
-use super::desktop_notifications::{DesktopNotifier, SystemNotifier, inbox_notification};
+use super::desktop_notifications::{
+    DesktopNotification, DesktopNotifier, SystemNotifier, inbox_notification,
+};
 use super::library_cache::LibraryCache;
 use super::selection::{RowKey, Selection};
 use super::selection_controller::SelectionController;
@@ -114,6 +118,8 @@ pub struct FicflowApp {
     pending_activation_token: Option<String>,
     window: Arc<Mutex<Option<egui::Context>>>,
     window_focused: bool,
+    control: ControlHandle,
+    controls: Receiver<Control>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -214,7 +220,11 @@ impl FicflowApp {
             app_config.background_checks,
             app_config.backup_epubs,
         );
+        let window = Arc::new(Mutex::new(None));
+        let (control_tx, controls) = mpsc::channel();
         let mut app = Self {
+            control: ControlHandle::new(control_tx, Arc::clone(&window)),
+            controls,
             connection,
             epubs: EpubFolder::for_library(&db_path),
             current_db_path: db_path,
@@ -241,7 +251,7 @@ impl FicflowApp {
             notifier: config.notifier,
             inbox_requested: Arc::new(Mutex::new(None)),
             pending_activation_token: None,
-            window: Arc::new(Mutex::new(None)),
+            window,
             window_focused: false,
         };
         // Restoring straight into a shelf view skips the sidebar's
@@ -271,6 +281,74 @@ impl FicflowApp {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_some()
+    }
+
+    pub fn control(&self) -> ControlHandle {
+        self.control.clone()
+    }
+
+    pub fn keeps_running_in_background(&self) -> bool {
+        background::SUPPORTED && self.config.run_in_background && !self.quit_confirmed
+    }
+
+    pub fn set_run_in_background(&mut self, enabled: bool) {
+        self.config.run_in_background = enabled;
+        self.save_config();
+    }
+
+    pub fn went_to_background(&mut self) {
+        if self.config.background_hint_shown {
+            return;
+        }
+        self.config.background_hint_shown = true;
+        self.save_config();
+        let control = self.control();
+        self.notifier.notify(
+            DesktopNotification {
+                summary: "Ficflow is still running".into(),
+                body: "It keeps checking for updates in the background. Use its tray icon \
+                    to open it again or to quit."
+                    .into(),
+            },
+            Box::new(move |_| control.send(Control::Show)),
+        );
+    }
+
+    pub fn wait_without_window(&mut self, timeout: Duration) -> Wake {
+        match self.controls.recv_timeout(timeout) {
+            Ok(Control::Show) => Wake::OpenWindow,
+            Ok(Control::Quit) if self.task_executor.has_running() => {
+                self.active_modal = ActiveModal::ConfirmQuit;
+                Wake::OpenWindow
+            }
+            Ok(Control::Quit) | Err(RecvTimeoutError::Disconnected) => {
+                self.quit_confirmed = true;
+                Wake::Quit
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                self.background_tick();
+                Wake::Stay
+            }
+        }
+    }
+
+    fn handle_controls(&mut self, ctx: &egui::Context) {
+        while let Ok(control) = self.controls.try_recv() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if control == Control::Quit {
+                if self.task_executor.has_running() {
+                    self.active_modal = ActiveModal::ConfirmQuit;
+                } else {
+                    self.quit_confirmed = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    pub fn before_exit(&self) {
+        self.checkpoint_wal();
     }
 
     pub fn background_tick(&mut self) {
@@ -617,14 +695,12 @@ impl FicflowApp {
             return;
         };
         let requested = Arc::clone(&self.inbox_requested);
-        let window = Arc::clone(&self.window);
+        let control = self.control();
         self.notifier.notify(
             notification,
             Box::new(move |token| {
                 *requested.lock().unwrap_or_else(|e| e.into_inner()) = Some(token);
-                if let Some(ctx) = window.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-                    ctx.request_repaint();
-                }
+                control.send(Control::Show);
             }),
         );
     }
