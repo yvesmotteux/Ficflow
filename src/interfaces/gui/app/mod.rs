@@ -120,6 +120,9 @@ pub struct FicflowApp {
     window_focused: bool,
     control: ControlHandle,
     controls: Receiver<Control>,
+    system_tray: bool,
+    #[cfg(any(target_os = "linux", windows))]
+    tray: Option<super::tray::Tray>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -160,6 +163,7 @@ pub struct FicflowConfig {
     pub background_refresh: Option<RefreshSchedule>,
     pub notifier: Arc<dyn DesktopNotifier>,
     pub request_gap: Duration,
+    pub system_tray: bool,
 }
 
 impl Default for FicflowConfig {
@@ -175,6 +179,7 @@ impl Default for FicflowConfig {
             background_refresh: Some(RefreshSchedule::default()),
             notifier: Arc::new(SystemNotifier),
             request_gap: DEFAULT_MIN_REQUEST_GAP,
+            system_tray: true,
         }
     }
 }
@@ -253,7 +258,11 @@ impl FicflowApp {
             pending_activation_token: None,
             window,
             window_focused: false,
+            system_tray: config.system_tray,
+            #[cfg(any(target_os = "linux", windows))]
+            tray: None,
         };
+        app.update_tray();
         // Restoring straight into a shelf view skips the sidebar's
         // prev/post diff (see `paint_sidebar`) that normally populates
         // `shelf_members` on a view change, so do it explicitly here.
@@ -288,12 +297,39 @@ impl FicflowApp {
     }
 
     pub fn keeps_running_in_background(&self) -> bool {
-        background::SUPPORTED && self.config.run_in_background && !self.quit_confirmed
+        background::SUPPORTED
+            && self.config.run_in_background
+            && !self.quit_confirmed
+            && self.can_be_reopened()
     }
 
     pub fn set_run_in_background(&mut self, enabled: bool) {
         self.config.run_in_background = enabled;
+        self.update_tray();
         self.save_config();
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn update_tray(&mut self) {
+        let wanted = self.system_tray && self.config.run_in_background;
+        if wanted && self.tray.is_none() {
+            self.tray = super::tray::Tray::spawn(self.control());
+        } else if !wanted {
+            self.tray = None;
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn update_tray(&mut self) {}
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn can_be_reopened(&self) -> bool {
+        !self.system_tray || self.tray.is_some()
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn can_be_reopened(&self) -> bool {
+        false
     }
 
     pub fn went_to_background(&mut self) {

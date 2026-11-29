@@ -44,6 +44,13 @@ wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 zbus = "5"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+
+[target."cfg(windows)".dependencies]
+tray-icon = "0.27"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
+
 [dev-dependencies]
 httpmock = "0.8.3"
 assert_cmd = "2.2.1"

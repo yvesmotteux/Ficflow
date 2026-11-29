@@ -12,6 +12,8 @@ mod selection;
 mod selection_controller;
 mod tasks;
 mod theme;
+#[cfg(any(target_os = "linux", windows))]
+mod tray;
 mod update_check;
 mod view;
 mod views;
