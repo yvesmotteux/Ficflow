@@ -251,6 +251,13 @@ impl GuiHarness {
         let _ = self.run(raw_input);
     }
 
+    pub fn step_output(&mut self) -> egui::FullOutput {
+        self.run(egui::RawInput {
+            max_texture_side: Some(8192),
+            ..Default::default()
+        })
+    }
+
     pub fn step_with_close_request(&mut self) -> egui::FullOutput {
         let mut raw_input = egui::RawInput {
             max_texture_side: Some(8192),
