@@ -10,6 +10,7 @@ mod format;
 mod library_cache;
 mod selection;
 mod selection_controller;
+mod single_instance;
 mod tasks;
 mod theme;
 #[cfg(any(target_os = "linux", windows))]
@@ -26,6 +27,8 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
+use single_instance::Instance;
+
 pub use app::{FicflowApp, FicflowConfig, InitError};
 pub use background::{Control, ControlHandle, Wake};
 pub use config::{AppConfig, ColumnKey, SortDirection, SortPref, ThemeChoice};
@@ -37,6 +40,13 @@ pub use view::View;
 const BACKGROUND_TICK: Duration = Duration::from_secs(30);
 
 pub fn run_gui() -> ExitCode {
+    let listener = match AppConfig::load().shared.resolved_db_path() {
+        Ok(library) => match single_instance::claim(&library, true) {
+            Instance::AlreadyRunning => return ExitCode::SUCCESS,
+            Instance::First(listener) => listener,
+        },
+        Err(_) => None,
+    };
     let app = match FicflowApp::without_window(FicflowConfig::default()) {
         Ok(app) => Rc::new(RefCell::new(app)),
         Err(err) => {
@@ -44,6 +54,9 @@ pub fn run_gui() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(listener) = listener {
+        single_instance::forward_launches(listener, app.borrow().control());
+    }
     let code = run_until_quit(&app);
     app.borrow().before_exit();
     code
