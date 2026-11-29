@@ -26,6 +26,7 @@ use tempfile::TempDir;
 use ficflow::application::background_refresh::RefreshSchedule;
 use ficflow::error::FicflowError;
 use ficflow::infrastructure::external::ao3::session::{Ao3Session, SessionStore};
+use ficflow::infrastructure::login_start::LoginStart;
 use ficflow::interfaces::gui::desktop_notifications::ClickHandler;
 use ficflow::interfaces::gui::{DesktopNotification, DesktopNotifier, FicflowApp, FicflowConfig};
 
@@ -87,6 +88,16 @@ impl DesktopNotifier for RecordingNotifier {
     fn notify(&self, notification: DesktopNotification, on_click: ClickHandler) {
         self.0.lock().unwrap().push((notification, Some(on_click)));
     }
+}
+
+pub const TEST_PROGRAM: &str = "/opt/My Apps/Ficflow.AppImage";
+
+fn login_entry(dir: &std::path::Path) -> PathBuf {
+    dir.join("autostart/ficflow.desktop")
+}
+
+fn test_login_start(dir: &std::path::Path) -> LoginStart {
+    LoginStart::new(login_entry(dir), TEST_PROGRAM.into())
 }
 
 pub struct GuiHarness {
@@ -202,7 +213,7 @@ impl GuiHarness {
             notifier: notifier.clone(),
             request_gap: Duration::ZERO,
             system_tray: false,
-            login_start: None,
+            login_start: Some(test_login_start(temp_dir.path())),
         };
         let app = FicflowApp::with_config(&ctx, config)
             .expect("FicflowApp::with_config failed in test harness");
@@ -234,10 +245,14 @@ impl GuiHarness {
             notifier: self.notifier.clone(),
             request_gap: Duration::ZERO,
             system_tray: false,
-            login_start: None,
+            login_start: Some(test_login_start(self._temp_dir.path())),
         };
         self.app = FicflowApp::with_config(&self.ctx, config)
             .expect("FicflowApp::with_config failed on restart");
+    }
+
+    pub fn login_entry(&self) -> PathBuf {
+        login_entry(self._temp_dir.path())
     }
 
     /// Run one frame with no input. Discards `FullOutput`.
