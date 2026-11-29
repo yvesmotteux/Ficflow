@@ -497,7 +497,7 @@ fn backup_if_enabled(
     shared: &WorkerShared,
     fic: &Fanfiction,
 ) {
-    if !shared.epub_backups.load(Ordering::Relaxed) {
+    if fic.removed_from_ao3 || !shared.epub_backups.load(Ordering::Relaxed) {
         return;
     }
     let outcome = catch_unwind(AssertUnwindSafe(|| backup_epub(fetcher, epubs, fic)))
