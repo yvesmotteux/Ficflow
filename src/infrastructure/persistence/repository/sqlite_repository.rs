@@ -2,13 +2,15 @@ use crate::domain::fanfiction::{Fanfiction, FanfictionOps};
 use crate::domain::inbox::{InboxMessage, InboxOps, MessageContent};
 use crate::domain::series::{Series, SeriesOps, SeriesRef, SeriesWork};
 use crate::domain::shelf::{AutoShelfCriteria, MAX_SHELF_DEPTH, Shelf, ShelfKind, ShelfOps};
+use crate::domain::subscription::{Subscription, SubscriptionOps, SubscriptionTarget, Watermark};
 use crate::error::FicflowError;
 use crate::infrastructure::persistence::repository::mapping::{
     row_to_fanfiction, row_to_inbox_message, row_to_series, row_to_series_work, row_to_shelf,
+    row_to_subscription,
 };
 use std::collections::HashMap;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use rusqlite::{Connection, params};
 
 const SHELF_COLUMNS: &str =
@@ -154,6 +156,15 @@ impl FanfictionOps for SqliteRepository<'_> {
             fic.series = refs.remove(&fic.id).unwrap_or_default();
         }
         Ok(fics)
+    }
+
+    fn was_deleted(&self, fic_id: u64) -> Result<bool, FicflowError> {
+        let deleted = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM fanfiction WHERE id = ?1 AND deleted_at IS NOT NULL)",
+            params![fic_id],
+            |r| r.get(0),
+        )?;
+        Ok(deleted)
     }
 
     fn get_fanfiction_by_id(&self, fic_id: u64) -> Result<Fanfiction, FicflowError> {
@@ -726,5 +737,86 @@ impl SeriesOps for SqliteRepository<'_> {
             s.works = works.remove(&s.id).unwrap_or_default();
         }
         Ok(series)
+    }
+}
+
+impl SubscriptionOps for SqliteRepository<'_> {
+    fn add_subscription(&self, target: &SubscriptionTarget) -> Result<Subscription, FicflowError> {
+        let created_at = Utc::now();
+        let inserted = self.conn.execute(
+            "INSERT OR IGNORE INTO subscription (kind, target, created_at) VALUES (?1, ?2, ?3)",
+            params![target.kind(), target.key(), created_at.to_rfc3339()],
+        )?;
+        if inserted == 0 {
+            return Err(FicflowError::AlreadySubscribed {
+                label: target.label(),
+            });
+        }
+        Ok(Subscription {
+            id: self.conn.last_insert_rowid() as u64,
+            target: target.clone(),
+            created_at,
+            last_checked_at: None,
+            watermark: None,
+        })
+    }
+
+    fn list_subscriptions(&self) -> Result<Vec<Subscription>, FicflowError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM subscription ORDER BY created_at, id")?;
+        let rows = stmt.query_map([], row_to_subscription)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    fn get_subscription(&self, subscription_id: u64) -> Result<Subscription, FicflowError> {
+        self.conn
+            .query_row(
+                "SELECT * FROM subscription WHERE id = ?1",
+                params![subscription_id],
+                row_to_subscription,
+            )
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    FicflowError::SubscriptionNotFound { subscription_id }
+                }
+                other => FicflowError::Database(other),
+            })
+    }
+
+    fn delete_subscription(&self, subscription_id: u64) -> Result<(), FicflowError> {
+        self.conn.execute(
+            "DELETE FROM subscription WHERE id = ?1",
+            params![subscription_id],
+        )?;
+        Ok(())
+    }
+
+    fn mark_subscription_checked(
+        &self,
+        subscription_id: u64,
+        at: DateTime<Utc>,
+    ) -> Result<(), FicflowError> {
+        self.conn.execute(
+            "UPDATE subscription SET last_checked_at = ?2 WHERE id = ?1",
+            params![subscription_id, at.to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    fn set_subscription_watermark(
+        &self,
+        subscription_id: u64,
+        watermark: &Watermark,
+    ) -> Result<(), FicflowError> {
+        self.conn.execute(
+            "UPDATE subscription SET newest_seen = ?2, seen_ids = ?3 WHERE id = ?1",
+            params![
+                subscription_id,
+                watermark.day.to_rfc3339(),
+                serde_json::to_string(&watermark.ids)?
+            ],
+        )?;
+        Ok(())
     }
 }

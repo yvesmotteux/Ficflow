@@ -119,6 +119,20 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), FicflowError> {
             ALTER TABLE fanfiction ADD COLUMN removed_from_ao3 BOOLEAN NOT NULL DEFAULT 0;
         "#,
         ),
+        M::up(
+            r#"
+            CREATE TABLE subscription (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                target TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                last_checked_at TEXT,
+                newest_seen TEXT,
+                seen_ids TEXT,
+                UNIQUE (kind, target)
+            );
+        "#,
+        ),
     ]);
 
     migrations.to_latest(conn)?;
