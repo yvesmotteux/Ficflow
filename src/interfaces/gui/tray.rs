@@ -86,7 +86,7 @@ mod platform {
 
     pub fn spawn(control: ControlHandle, icon: egui::IconData) -> Result<Handle, ksni::Error> {
         let mut argb = icon.rgba;
-        for pixel in argb.chunks_exact_mut(4) {
+        for pixel in argb.as_chunks_mut::<4>().0 {
             pixel.rotate_right(1);
         }
         let tray = FicflowTray {
