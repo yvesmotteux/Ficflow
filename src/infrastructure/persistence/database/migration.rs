@@ -133,6 +133,11 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), FicflowError> {
             );
         "#,
         ),
+        M::up(
+            r#"
+            ALTER TABLE subscription ADD COLUMN title TEXT;
+        "#,
+        ),
     ]);
 
     migrations.to_latest(conn)?;

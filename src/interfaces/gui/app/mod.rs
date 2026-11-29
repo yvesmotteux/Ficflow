@@ -435,7 +435,16 @@ impl FicflowApp {
     }
 
     pub fn subscribe_to(&mut self, target: SubscriptionTarget) {
-        match subscribe(&self.repo(), &target) {
+        let title = match &target {
+            SubscriptionTarget::Series { id } => self
+                .cache
+                .series
+                .iter()
+                .find(|s| s.id == *id)
+                .map(|s| s.title.clone()),
+            _ => None,
+        };
+        match subscribe(&self.repo(), &target, title.as_deref()) {
             Ok(subscription) => {
                 self.toasts
                     .success(format!("Subscribed to {}", subscription.label()));

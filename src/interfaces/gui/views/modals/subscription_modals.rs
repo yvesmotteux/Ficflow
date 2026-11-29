@@ -32,6 +32,7 @@ pub fn draw_new(
         ui.label(match state.kind {
             SubscriptionKind::User => "Author name, or a link to their profile or works:",
             SubscriptionKind::Collection => "Collection name, or a link to it:",
+            SubscriptionKind::Series => "Series number, or a link to it:",
         });
         let resp = ui.text_edit_singleline(&mut state.input);
         if !resp.has_focus() && state.input.is_empty() {
@@ -50,7 +51,7 @@ pub fn draw_new(
             }
             None if !trimmed.is_empty() => {
                 ui.label(
-                    RichText::new("Not an AO3 author or collection name or link")
+                    RichText::new("Not an AO3 author, collection or series")
                         .color(theme::error(ui.visuals())),
                 );
             }
@@ -67,6 +68,7 @@ fn kind_name(kind: SubscriptionKind) -> &'static str {
     match kind {
         SubscriptionKind::User => "Author",
         SubscriptionKind::Collection => "Collection",
+        SubscriptionKind::Series => "Series",
     }
 }
 

@@ -762,6 +762,7 @@ impl SubscriptionOps for SqliteRepository<'_> {
             created_at,
             last_checked_at: None,
             watermark: None,
+            title: None,
         })
     }
 
@@ -804,6 +805,18 @@ impl SubscriptionOps for SqliteRepository<'_> {
         self.conn.execute(
             "UPDATE subscription SET last_checked_at = ?2 WHERE id = ?1",
             params![subscription_id, at.to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    fn set_subscription_title(
+        &self,
+        subscription_id: u64,
+        title: &str,
+    ) -> Result<(), FicflowError> {
+        self.conn.execute(
+            "UPDATE subscription SET title = ?2 WHERE id = ?1",
+            params![subscription_id, title],
         )?;
         Ok(())
     }

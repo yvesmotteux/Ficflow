@@ -13,6 +13,8 @@ pub trait SubscriptionOps {
         subscription_id: u64,
         at: DateTime<Utc>,
     ) -> Result<(), FicflowError>;
+    fn set_subscription_title(&self, subscription_id: u64, title: &str)
+    -> Result<(), FicflowError>;
     fn set_subscription_watermark(
         &self,
         subscription_id: u64,
