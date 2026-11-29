@@ -118,18 +118,19 @@ fn show(notification: Notification, _on_click: ClickHandler) {
 pub fn new_chapters_notification(messages: &[InboxMessage]) -> Option<DesktopNotification> {
     let fics: Vec<(&str, &[String], u32)> = messages
         .iter()
-        .map(|message| match &message.content {
+        .filter_map(|message| match &message.content {
             MessageContent::NewChapters {
                 title,
                 authors,
                 previous_count,
                 new_count,
                 ..
-            } => (
+            } => Some((
                 title.as_str(),
                 authors.as_slice(),
                 new_count.saturating_sub(*previous_count),
-            ),
+            )),
+            MessageContent::RemovedFromAo3 { .. } => None,
         })
         .collect();
     match fics.as_slice() {

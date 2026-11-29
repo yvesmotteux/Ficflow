@@ -16,6 +16,7 @@ use crate::application::import_fics::{ImportFrom, ImportPlan, plan_import};
 use crate::application::list_fics::list_fics;
 use crate::application::sync_series::sync_series;
 use crate::domain::fanfiction::{Fanfiction, FanfictionFetcher};
+use crate::domain::inbox::MessageContent;
 use crate::error::FicflowError;
 use crate::infrastructure::SqliteRepository;
 use crate::infrastructure::external::ao3::ao3_client::DEFAULT_MIN_REQUEST_GAP;
@@ -394,7 +395,9 @@ impl Background {
                 self.refresher.record_success(fic_id);
                 backup_if_enabled(fetcher, epubs, shared, &fic);
                 if let Some(message) = message {
-                    if let Some(sweep) = &mut self.sweep {
+                    if let (Some(sweep), MessageContent::NewChapters { .. }) =
+                        (&mut self.sweep, &message.content)
+                    {
                         sweep.found += 1;
                     }
                     lock(&shared.new_messages).push(message);

@@ -71,6 +71,12 @@ pub enum FicflowError {
     Other(String),
 }
 
+impl FicflowError {
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, FicflowError::Network(e) if e.status() == Some(reqwest::StatusCode::NOT_FOUND))
+    }
+}
+
 fn with_causes(err: &reqwest::Error) -> String {
     let mut message = err.to_string();
     let mut source = err.source();

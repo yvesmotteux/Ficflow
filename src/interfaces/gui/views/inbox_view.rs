@@ -9,12 +9,18 @@ pub enum Outcome {
     None,
     Open { message_id: u64, url: String },
     ShowInLibrary { message_id: u64, fic_id: u64 },
+    OpenEpub { message_id: u64, fic_id: u64 },
     Delete(u64),
     MarkAllRead,
     ClearAll,
 }
 
-pub fn draw(ui: &mut Ui, messages: &[InboxMessage], in_library: impl Fn(u64) -> bool) -> Outcome {
+pub fn draw(
+    ui: &mut Ui,
+    messages: &[InboxMessage],
+    in_library: impl Fn(u64) -> bool,
+    has_epub: impl Fn(u64) -> bool,
+) -> Outcome {
     let mut outcome = Outcome::None;
     let unread = messages.iter().filter(|m| m.is_unread()).count();
 
@@ -58,7 +64,7 @@ pub fn draw(ui: &mut Ui, messages: &[InboxMessage], in_library: impl Fn(u64) -> 
         .auto_shrink([false, true])
         .show(ui, |ui| {
             for message in messages {
-                if let Some(action) = message_row(ui, message, now, &in_library) {
+                if let Some(action) = message_row(ui, message, now, &in_library, &has_epub) {
                     outcome = action;
                 }
                 ui.separator();
@@ -72,16 +78,44 @@ fn message_row(
     message: &InboxMessage,
     now: chrono::DateTime<Utc>,
     in_library: &impl Fn(u64) -> bool,
+    has_epub: &impl Fn(u64) -> bool,
 ) -> Option<Outcome> {
-    let MessageContent::NewChapters {
-        fic_id,
-        title,
-        authors,
-        fandoms,
-        previous_count,
-        new_count,
-        first_new_chapter_id,
-    } = &message.content;
+    let (fic_id, title, authors, fandoms, summary, read_url) = match &message.content {
+        MessageContent::NewChapters {
+            fic_id,
+            title,
+            authors,
+            fandoms,
+            previous_count,
+            new_count,
+            first_new_chapter_id,
+        } => {
+            let added = new_count.saturating_sub(*previous_count);
+            let summary = if added == 1 {
+                format!("New chapter {new_count} is out")
+            } else {
+                format!(
+                    "{added} new chapters are out ({}\u{2013}{new_count})",
+                    previous_count + 1
+                )
+            };
+            let url = ao3_work_url(*fic_id, *first_new_chapter_id);
+            (fic_id, title, authors, fandoms, summary, Some(url))
+        }
+        MessageContent::RemovedFromAo3 {
+            fic_id,
+            title,
+            authors,
+            fandoms,
+        } => {
+            let summary = if has_epub(*fic_id) {
+                "Seems to have been removed from AO3. Your saved EPUB is still here."
+            } else {
+                "Seems to have been removed from AO3."
+            };
+            (fic_id, title, authors, fandoms, summary.to_string(), None)
+        }
+    };
     let mut outcome = None;
     let unread_color = ui.visuals().selection.bg_fill;
 
@@ -93,15 +127,6 @@ fn message_row(
                 ui.label(RichText::new(title).strong());
                 ui.label(format!("by {}", authors.join(", ")));
             });
-            let added = new_count.saturating_sub(*previous_count);
-            let summary = if added == 1 {
-                format!("New chapter {new_count} is out")
-            } else {
-                format!(
-                    "{added} new chapters are out ({}\u{2013}{new_count})",
-                    previous_count + 1
-                )
-            };
             ui.horizontal_wrapped(|ui| {
                 ui.label(summary);
                 ui.label(RichText::new(relative_time(message.created_at, now)).weak());
@@ -122,11 +147,23 @@ fn message_row(
                     fic_id: *fic_id,
                 });
             }
-            if ui.button("Read on AO3 \u{2197}").clicked() {
-                outcome = Some(Outcome::Open {
-                    message_id: message.id,
-                    url: ao3_work_url(*fic_id, *first_new_chapter_id),
-                });
+            match read_url {
+                Some(url) => {
+                    if ui.button("Read on AO3 \u{2197}").clicked() {
+                        outcome = Some(Outcome::Open {
+                            message_id: message.id,
+                            url,
+                        });
+                    }
+                }
+                None => {
+                    if has_epub(*fic_id) && ui.button("Open EPUB").clicked() {
+                        outcome = Some(Outcome::OpenEpub {
+                            message_id: message.id,
+                            fic_id: *fic_id,
+                        });
+                    }
+                }
             }
         });
     });

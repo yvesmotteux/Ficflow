@@ -639,6 +639,10 @@ impl FicflowApp {
                 self.select_fic(fic_id);
                 self.mark_inbox_message_read(message_id)
             }
+            inbox_view::Outcome::OpenEpub { message_id, fic_id } => {
+                self.open_path(&self.epubs.path(fic_id));
+                self.mark_inbox_message_read(message_id)
+            }
             inbox_view::Outcome::Delete(message_id) => self.delete_inbox_message(message_id),
             inbox_view::Outcome::MarkAllRead => self.mark_all_inbox_read(),
             inbox_view::Outcome::ClearAll => {
