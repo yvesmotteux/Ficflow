@@ -1,0 +1,410 @@
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use chrono::{NaiveDate, Utc};
+    use httpmock::Method::GET;
+    use httpmock::{Mock, MockServer};
+
+    use ficflow::domain::fanfiction::FanfictionOps;
+    use ficflow::domain::inbox::MessageContent;
+    use ficflow::domain::subscription::{SubscriptionOps, SubscriptionTarget, Watermark};
+    use ficflow::infrastructure::SqliteRepository;
+    use ficflow::interfaces::gui::{ImportSource, TaskKind, TaskState, TaskStatus};
+
+    use crate::common::fixtures;
+    use crate::harness::GuiHarness;
+
+    const AUTHOR: &str = "KayleySayer";
+    const AUTHOR_PATH: &str = "/users/KayleySayer/works";
+    const NEWEST: u64 = 96703796;
+    const SECOND: u64 = 96172631;
+
+    fn fixture(path: &str) -> String {
+        std::fs::read_to_string(format!("tests/fixtures/{path}.html")).unwrap()
+    }
+
+    fn author() -> SubscriptionTarget {
+        SubscriptionTarget::User {
+            name: AUTHOR.to_string(),
+            pseud: None,
+        }
+    }
+
+    fn given_any_work(server: &MockServer) {
+        server.mock(|when, then| {
+            when.method(GET).path_matches(r"^/works/\d+$");
+            then.status(200).body(fixture("ao3_fic_example1"));
+        });
+    }
+
+    fn serve_pages<'a>(server: &'a MockServer, path: &str, pages: &[&str]) -> Vec<Mock<'a>> {
+        let mut mocks = vec![{
+            let first = fixture(&format!("lists/{}", pages[0]));
+            server.mock(|when, then| {
+                when.method(GET).path(path).query_param_missing("page");
+                then.status(200).body(first);
+            })
+        }];
+        for (i, name) in pages.iter().enumerate().skip(1) {
+            let body = fixture(&format!("lists/{name}"));
+            let page = (i + 1).to_string();
+            mocks.push(server.mock(|when, then| {
+                when.method(GET).path(path).query_param("page", page);
+                then.status(200).body(body);
+            }));
+        }
+        mocks
+    }
+
+    fn serve_author(server: &MockServer) -> Vec<Mock<'_>> {
+        serve_pages(
+            server,
+            AUTHOR_PATH,
+            &["user_works_p1", "user_works_p2", "user_works_p3"],
+        )
+    }
+
+    struct Seed<'a> {
+        library: &'a [u64],
+        deleted: &'a [u64],
+        watermark: Option<Watermark>,
+        checked_hours_ago: i64,
+    }
+
+    fn boot(server: &MockServer, seed: Seed<'_>) -> GuiHarness {
+        let (conn, db_path, td) = fixtures::given_test_database();
+        for id in seed.library.iter().chain(seed.deleted) {
+            let fic = fixtures::given_sample_fanfiction(*id, &format!("Fic {id}"));
+            fixtures::when_fanfiction_added_to_db(&conn, &fic).unwrap();
+        }
+        for id in seed.deleted {
+            fixtures::when_fanfiction_deleted_from_db(&conn, *id).unwrap();
+        }
+        let repo = SqliteRepository::new(&conn);
+        let subscription = repo.add_subscription(&author()).unwrap();
+        repo.mark_subscription_checked(
+            subscription.id,
+            Utc::now() - chrono::Duration::hours(seed.checked_hours_ago),
+        )
+        .unwrap();
+        if let Some(watermark) = &seed.watermark {
+            repo.set_subscription_watermark(subscription.id, watermark)
+                .unwrap();
+        }
+        let mut h = GuiHarness::with_db(vec![server.base_url()], conn, db_path, td);
+        h.step();
+        h
+    }
+
+    fn fresh_harness(server: &MockServer) -> GuiHarness {
+        let mut h = GuiHarness::new(vec![server.base_url()]);
+        h.step();
+        h
+    }
+
+    fn day(y: i32, m: u32, d: u32) -> chrono::DateTime<Utc> {
+        NaiveDate::from_ymd_opt(y, m, d)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_utc()
+    }
+
+    fn wait_until(h: &mut GuiHarness, frames: usize, done: impl Fn(&GuiHarness) -> bool) -> bool {
+        for _ in 0..frames {
+            h.step();
+            if done(h) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        false
+    }
+
+    fn settle(h: &mut GuiHarness) {
+        wait_until(h, 40, |_| false);
+    }
+
+    fn subscription_task(h: &GuiHarness) -> Option<TaskState> {
+        h.app.task_states().into_iter().find(|t| {
+            matches!(
+                t.kind,
+                TaskKind::Import {
+                    source: ImportSource::Subscription { .. }
+                }
+            )
+        })
+    }
+
+    fn checking(h: &GuiHarness) -> bool {
+        h.app.task_states().into_iter().any(|t| {
+            matches!(
+                t.kind,
+                TaskKind::Import {
+                    source: ImportSource::Subscription { .. }
+                }
+            ) && matches!(
+                t.status,
+                TaskStatus::Running | TaskStatus::NeedsConfirmation(_)
+            )
+        })
+    }
+
+    fn new_work_messages(h: &GuiHarness) -> Vec<(u64, String)> {
+        h.app
+            .inbox_messages()
+            .iter()
+            .filter_map(|m| match &m.content {
+                MessageContent::NewFromSubscription {
+                    fic_id,
+                    subscription,
+                    ..
+                } => Some((*fic_id, subscription.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn stored_watermark(h: &GuiHarness) -> Option<Watermark> {
+        let repo = SqliteRepository::new(&h.conn);
+        repo.list_subscriptions().unwrap()[0].watermark.clone()
+    }
+
+    fn in_library(h: &GuiHarness, id: u64) -> bool {
+        h.app.fics().iter().any(|f| f.id == id)
+    }
+
+    #[test]
+    fn subscribing_to_an_author_adds_their_works_without_inbox_messages() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        serve_author(&server);
+        let mut h = fresh_harness(&server);
+
+        h.app.subscribe_to(author());
+        assert!(h.wait_for_tasks(2000));
+
+        assert_eq!(h.app.fics().len(), 42);
+        assert_eq!(
+            subscription_task(&h).unwrap().display,
+            "Works by KayleySayer: 42 fics added"
+        );
+        assert!(h.app.inbox_messages().is_empty());
+        let subscriptions = h.app.subscriptions();
+        assert_eq!(subscriptions.len(), 1);
+        assert!(subscriptions[0].last_checked_at.is_some());
+        assert_eq!(
+            stored_watermark(&h),
+            Some(Watermark {
+                day: day(2026, 11, 25),
+                ids: vec![NEWEST],
+            })
+        );
+        assert!(h.app.is_subscribed(&author()));
+    }
+
+    #[test]
+    fn subscribing_twice_to_the_same_author_is_refused() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        serve_author(&server);
+        let mut h = fresh_harness(&server);
+        h.app.subscribe_to(author());
+        assert!(h.wait_for_tasks(2000));
+
+        h.app.subscribe_to(author());
+        settle(&mut h);
+
+        assert_eq!(h.app.subscriptions().len(), 1);
+    }
+
+    #[test]
+    fn a_due_check_reads_only_the_first_page_and_announces_each_new_work() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        let pages = serve_author(&server);
+        let mut h = boot(
+            &server,
+            Seed {
+                library: &[],
+                deleted: &[],
+                watermark: Some(Watermark {
+                    day: day(2026, 10, 31),
+                    ids: vec![SECOND],
+                }),
+                checked_hours_ago: 7,
+            },
+        );
+
+        assert!(wait_until(&mut h, 400, |h| new_work_messages(h).len() == 1));
+        settle(&mut h);
+
+        assert_eq!(
+            new_work_messages(&h),
+            vec![(NEWEST, "Works by KayleySayer".to_string())]
+        );
+        assert!(in_library(&h, NEWEST));
+        assert!(!in_library(&h, SECOND));
+        assert_eq!(h.app.fics().len(), 1);
+        pages[0].assert_calls(1);
+        pages[1].assert_calls(0);
+        assert_eq!(
+            stored_watermark(&h),
+            Some(Watermark {
+                day: day(2026, 11, 25),
+                ids: vec![NEWEST],
+            })
+        );
+    }
+
+    #[test]
+    fn a_recently_checked_subscription_waits_for_its_turn() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        let pages = serve_author(&server);
+        let mut h = boot(
+            &server,
+            Seed {
+                library: &[],
+                deleted: &[],
+                watermark: Some(Watermark {
+                    day: day(2026, 10, 31),
+                    ids: vec![SECOND],
+                }),
+                checked_hours_ago: 1,
+            },
+        );
+
+        settle(&mut h);
+        pages[0].assert_calls(0);
+
+        let id = h.app.subscriptions()[0].id;
+        h.app.check_subscription_now(id);
+        assert!(wait_until(&mut h, 400, |h| in_library(h, NEWEST)));
+        pages[0].assert_calls(1);
+    }
+
+    #[test]
+    fn nothing_new_leaves_no_trace_in_tasks() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        let pages = serve_author(&server);
+        let mut h = boot(
+            &server,
+            Seed {
+                library: &[NEWEST],
+                deleted: &[],
+                watermark: Some(Watermark {
+                    day: day(2026, 10, 31),
+                    ids: vec![SECOND],
+                }),
+                checked_hours_ago: 7,
+            },
+        );
+
+        assert!(wait_until(&mut h, 400, |h| pages[0].calls() == 1 && !checking(h)));
+        settle(&mut h);
+        assert!(subscription_task(&h).is_none());
+
+        assert!(new_work_messages(&h).is_empty());
+        assert_eq!(h.app.fics().len(), 1);
+    }
+
+    #[test]
+    fn a_fic_you_deleted_is_not_added_back_by_a_subscription() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        let pages = serve_author(&server);
+        let mut h = boot(
+            &server,
+            Seed {
+                library: &[],
+                deleted: &[NEWEST],
+                watermark: Some(Watermark {
+                    day: day(2026, 10, 31),
+                    ids: vec![SECOND],
+                }),
+                checked_hours_ago: 7,
+            },
+        );
+
+        assert!(wait_until(&mut h, 400, |h| pages[0].calls() == 1 && !checking(h)));
+        settle(&mut h);
+        assert!(subscription_task(&h).is_none());
+
+        assert!(!in_library(&h, NEWEST));
+        assert!(new_work_messages(&h).is_empty());
+    }
+
+    #[test]
+    fn a_big_author_can_be_followed_for_new_works_only() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        let path = "/users/Prolific/works";
+        server.mock(|when, then| {
+            when.method(GET).path(path).query_param("page", "2");
+            then.status(200).body(r#"<div id="main"></div>"#);
+        });
+        let page = serve_pages(&server, path, &["collection_big"]);
+        let mut h = fresh_harness(&server);
+        let prolific = SubscriptionTarget::User {
+            name: "Prolific".to_string(),
+            pseud: None,
+        };
+
+        h.app.subscribe_to(prolific);
+        assert!(wait_until(&mut h, 400, |h| subscription_task(h)
+            .is_some_and(|t| matches!(
+                t.status,
+                TaskStatus::NeedsConfirmation(_)
+            ))));
+        match subscription_task(&h).unwrap().status {
+            TaskStatus::NeedsConfirmation(message) => assert_eq!(
+                message,
+                "Works by Prolific has 112 fics. Adding them all would take about 8 min."
+            ),
+            other => panic!("expected a confirmation request, got {other:?}"),
+        }
+
+        h.app.only_new_from_now(subscription_task(&h).unwrap().id);
+        h.step();
+
+        let task = subscription_task(&h).unwrap();
+        assert!(matches!(task.status, TaskStatus::Done));
+        assert_eq!(
+            task.display,
+            "Works by Prolific: only new works from now on"
+        );
+        assert!(h.app.fics().is_empty());
+
+        let id = h.app.subscriptions()[0].id;
+        h.app.check_subscription_now(id);
+        assert!(wait_until(&mut h, 400, |h| page[0].calls() == 2 && !checking(h)));
+        settle(&mut h);
+
+        assert!(h.app.fics().is_empty());
+        assert!(new_work_messages(&h).is_empty());
+        page[0].assert_calls(2);
+    }
+
+    #[test]
+    fn unsubscribing_keeps_the_fics_it_added() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        serve_author(&server);
+        let mut h = fresh_harness(&server);
+        h.app.subscribe_to(author());
+        assert!(h.wait_for_tasks(2000));
+
+        let id = h.app.subscriptions()[0].id;
+        h.app.unsubscribe(id);
+        h.step();
+
+        assert!(h.app.subscriptions().is_empty());
+        assert!(!h.app.is_subscribed(&author()));
+        assert_eq!(h.app.fics().len(), 42);
+        let repo = SqliteRepository::new(&h.conn);
+        assert_eq!(repo.list_fanfictions().unwrap().len(), 42);
+    }
+}
