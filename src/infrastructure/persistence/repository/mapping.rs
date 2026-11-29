@@ -68,6 +68,7 @@ pub fn row_to_fanfiction(row: &Row) -> Result<Fanfiction, rusqlite::Error> {
             .and_then(|n| UserRating::try_from(n).ok()),
         personal_note: row.get("personal_note")?,
         last_checked_date: timestamp(row, "last_checked_date")?,
+        removed_from_ao3: row.get("removed_from_ao3")?,
         chapter_ids: Vec::new(),
         series: Vec::new(),
         epub_path: None,

@@ -231,6 +231,7 @@ pub fn parse_work(fic_id: u64, html: &str) -> Result<Fanfiction, FicflowError> {
         user_rating: None,
         personal_note: None,
         last_checked_date: Utc::now(),
+        removed_from_ao3: false,
         chapter_ids: chapter_ids(&doc),
         series: series_refs(&doc),
         epub_path: doc

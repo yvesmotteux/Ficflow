@@ -2,8 +2,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use reqwest::StatusCode;
-
 use crate::domain::fanfiction::{Fanfiction, FanfictionFetcher, WorkList};
 use crate::domain::series::Series;
 use crate::error::FicflowError;
@@ -183,7 +181,7 @@ impl Ao3Fetcher {
 fn retryable(err: &FicflowError) -> bool {
     match err {
         // HTTP 404 is authoritative — the fic doesn't exist. Stop regardless of source URL.
-        FicflowError::Network(e) => e.status() != Some(StatusCode::NOT_FOUND),
+        FicflowError::Network(_) => !err.is_not_found(),
         // Parse failures may be transient when AO3 serves a degraded page under load.
         FicflowError::Parse { .. } => true,
         FicflowError::CloudflareChallenge => true,

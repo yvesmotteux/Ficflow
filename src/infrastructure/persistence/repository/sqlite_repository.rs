@@ -66,9 +66,10 @@ impl FanfictionOps for SqliteRepository<'_> {
                 id, title, authors, categories, chapters_total, chapters_published, characters,
                 complete, fandoms, hits, kudos, language, rating, relationships, restricted,
                 summary, tags, warnings, words, date_published, date_updated, last_chapter_read,
-                reading_status, read_count, user_rating, personal_note, last_checked_date, deleted_at
+                reading_status, read_count, user_rating, personal_note, last_checked_date, removed_from_ao3,
+                deleted_at
             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, NULL)
+                ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, NULL)
             ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
                 authors = excluded.authors,
@@ -96,6 +97,7 @@ impl FanfictionOps for SqliteRepository<'_> {
                 user_rating = excluded.user_rating,
                 personal_note = excluded.personal_note,
                 last_checked_date = excluded.last_checked_date,
+                removed_from_ao3 = excluded.removed_from_ao3,
                 deleted_at = excluded.deleted_at",
             params![
                 fic.id,
@@ -124,7 +126,8 @@ impl FanfictionOps for SqliteRepository<'_> {
                 fic.read_count,
                 fic.user_rating.map(|r| r as u32),
                 fic.personal_note,
-                last_checked_date_str
+                last_checked_date_str,
+                fic.removed_from_ao3
             ],
         )?;
 

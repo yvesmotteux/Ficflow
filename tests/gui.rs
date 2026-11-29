@@ -82,3 +82,6 @@ mod marked_for_later;
 
 #[path = "gui/epub_backup.rs"]
 mod epub_backup;
+
+#[path = "gui/removed_from_ao3.rs"]
+mod removed_from_ao3;

@@ -320,9 +320,13 @@ impl FicflowApp {
                 }
                 View::Inbox => {
                     let fics = &self.cache.fics;
-                    inbox_outcome = inbox_view::draw(ui, &self.cache.inbox, |id| {
-                        fics.iter().any(|f| f.id == id)
-                    });
+                    let epubs = &self.epubs;
+                    inbox_outcome = inbox_view::draw(
+                        ui,
+                        &self.cache.inbox,
+                        |id| fics.iter().any(|f| f.id == id),
+                        |id| epubs.has(id),
+                    );
                 }
                 View::Tasks => tasks_view::draw(
                     ui,
@@ -459,9 +463,15 @@ impl FicflowApp {
         let new_messages = self.task_executor.take_new_messages();
         if !new_messages.is_empty() {
             for message in &new_messages {
-                let MessageContent::NewChapters { title, .. } = &message.content;
-                self.toasts
-                    .info(format!("New chapter for \u{201C}{}\u{201D}", title));
+                match &message.content {
+                    MessageContent::NewChapters { title, .. } => self
+                        .toasts
+                        .info(format!("New chapter for \u{201C}{}\u{201D}", title)),
+                    MessageContent::RemovedFromAo3 { title, .. } => self.toasts.warning(format!(
+                        "\u{201C}{}\u{201D} seems to have been removed from AO3",
+                        title
+                    )),
+                };
             }
             self.cache.reload_inbox(&self.connection);
             self.notify_new_chapters(ctx, &new_messages);

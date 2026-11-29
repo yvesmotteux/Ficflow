@@ -32,7 +32,7 @@ impl Default for RefreshSchedule {
 }
 
 pub fn is_followed_closely(fic: &Fanfiction) -> bool {
-    !fic.complete && fic.reading_status != ReadingStatus::Abandoned
+    !fic.complete && !fic.removed_from_ao3 && fic.reading_status != ReadingStatus::Abandoned
 }
 
 #[derive(Debug, PartialEq)]

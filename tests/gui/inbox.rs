@@ -47,6 +47,7 @@ mod tests {
                 assert_eq!((*previous_count, *new_count), (18, 32));
                 assert_eq!(*first_new_chapter_id, Some(142624333));
             }
+            other => panic!("expected a new chapters message, got {other:?}"),
         }
 
         h.app.open_view(View::Inbox);

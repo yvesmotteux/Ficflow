@@ -16,6 +16,7 @@ use crate::domain::fanfiction::{
 use crate::domain::shelf::Shelf;
 
 use super::super::format::{ao3_work_url, format_status, relative_time};
+use super::super::theme;
 use super::super::widgets::shelves_dropdown::{self, DropdownOutcome};
 use super::super::widgets::star_rating;
 use super::modals::shelf_modals::ClauseFieldKind;
@@ -131,7 +132,11 @@ pub fn draw(ui: &mut Ui, state: DetailsState<'_>) -> Outcome {
 fn draw_header(ui: &mut Ui, fic: &Fanfiction, has_epub: bool) -> Outcome {
     let mut outcome = Outcome::None;
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(&fic.title).heading().strong());
+        let mut title = RichText::new(&fic.title).heading().strong();
+        if fic.removed_from_ao3 {
+            title = title.color(theme::error(ui.visuals()));
+        }
+        ui.label(title);
         if has_epub
             && ui
                 .button("\u{1F4D6}")
@@ -141,6 +146,14 @@ fn draw_header(ui: &mut Ui, fic: &Fanfiction, has_epub: bool) -> Outcome {
             outcome = Outcome::OpenEpub;
         }
     });
+    if fic.removed_from_ao3 {
+        let note = if has_epub {
+            "This fic seems to have been removed from AO3. Your saved EPUB is still available."
+        } else {
+            "This fic seems to have been removed from AO3. No EPUB copy was saved."
+        };
+        ui.label(RichText::new(note).color(theme::error(ui.visuals())));
+    }
     ui.add_space(2.0);
 
     // Authors with a small "open on AO3" arrow next to each.
