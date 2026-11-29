@@ -4,6 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 use reqwest::StatusCode;
 
 use crate::domain::fanfiction::{Fanfiction, ReadingStatus};
+use crate::domain::series::Series;
 use crate::error::FicflowError;
 
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +51,8 @@ pub struct BackgroundRefresher {
     given_up: HashSet<u64>,
     paused_until: Option<DateTime<Utc>>,
     block_reported: bool,
+    next_series_frequent: DateTime<Utc>,
+    next_series_occasional: DateTime<Utc>,
 }
 
 impl BackgroundRefresher {
@@ -63,6 +66,8 @@ impl BackgroundRefresher {
             given_up: HashSet::new(),
             paused_until: None,
             block_reported: false,
+            next_series_frequent: now,
+            next_series_occasional: now,
         }
     }
 
@@ -134,6 +139,54 @@ impl BackgroundRefresher {
         None
     }
 
+    pub fn next_series_due(
+        &mut self,
+        series: &[Series],
+        skip: &[u64],
+        now: DateTime<Utc>,
+    ) -> Option<u64> {
+        if self.is_paused(now) {
+            return None;
+        }
+        let eligible = |s: &&Series| !skip.contains(&s.id);
+        if now >= self.next_series_frequent {
+            self.next_series_frequent = now + self.schedule.frequent_every;
+            if let Some(s) = series
+                .iter()
+                .filter(eligible)
+                .filter(|s| !s.complete)
+                .min_by_key(|s| s.last_checked_date)
+            {
+                return Some(s.id);
+            }
+        }
+        if now >= self.next_series_occasional {
+            self.next_series_occasional = now + self.schedule.occasional_every;
+            let stale = now - self.schedule.occasional_max_age;
+            if let Some(s) = series
+                .iter()
+                .filter(eligible)
+                .filter(|s| s.complete && s.last_checked_date < stale)
+                .min_by_key(|s| s.last_checked_date)
+            {
+                return Some(s.id);
+            }
+        }
+        None
+    }
+
+    pub fn record_series_failure(
+        &mut self,
+        error: &FicflowError,
+        now: DateTime<Utc>,
+    ) -> Option<FailureReport> {
+        if blocks_every_request(error) {
+            return self.pause(error, now);
+        }
+        log::warn!("Automatic series check failed: {error}");
+        None
+    }
+
     pub fn record_success(&mut self, fic_id: u64) {
         self.failures.remove(&fic_id);
         self.block_reported = false;
@@ -146,13 +199,8 @@ impl BackgroundRefresher {
         now: DateTime<Utc>,
     ) -> Option<FailureReport> {
         if blocks_every_request(error) {
-            self.paused_until = Some(now + self.schedule.pause_when_blocked);
             self.sweep.push_front(fic_id);
-            let first_report = !self.block_reported;
-            self.block_reported = true;
-            return first_report.then(|| FailureReport::Paused {
-                error: error.to_string(),
-            });
+            return self.pause(error, now);
         }
         let failures = self.failures.entry(fic_id).or_insert(0);
         *failures += 1;
@@ -163,6 +211,15 @@ impl BackgroundRefresher {
         self.given_up.insert(fic_id);
         Some(FailureReport::GaveUp {
             fic_id,
+            error: error.to_string(),
+        })
+    }
+
+    fn pause(&mut self, error: &FicflowError, now: DateTime<Utc>) -> Option<FailureReport> {
+        self.paused_until = Some(now + self.schedule.pause_when_blocked);
+        let first_report = !self.block_reported;
+        self.block_reported = true;
+        first_report.then(|| FailureReport::Paused {
             error: error.to_string(),
         })
     }
