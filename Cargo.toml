@@ -51,6 +51,7 @@ ksni = { version = "0.3", default-features = false, features = ["async-io", "blo
 [target."cfg(windows)".dependencies]
 tray-icon = "0.27"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
+winreg = "0.55"
 
 [dev-dependencies]
 httpmock = "0.8.3"

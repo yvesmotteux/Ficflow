@@ -363,8 +363,17 @@ impl FicflowApp {
                         },
                         self.update_check.newer_release(),
                         &mut self.ao3_account,
-                        &self.task_executor.background_status(),
+                        settings_view::UpdatesState {
+                            checks: &self.task_executor.background_status(),
+                            starts_at_login: self
+                                .login_start
+                                .is_some()
+                                .then_some(self.starts_at_login),
+                        },
                     );
+                    if let Some(enabled) = outcome.start_at_login_toggled {
+                        self.set_start_at_login(enabled);
+                    }
                     if let Some(enabled) = outcome.run_in_background_toggled {
                         self.set_run_in_background(enabled);
                     }

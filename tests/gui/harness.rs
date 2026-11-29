@@ -202,6 +202,7 @@ impl GuiHarness {
             notifier: notifier.clone(),
             request_gap: Duration::ZERO,
             system_tray: false,
+            login_start: None,
         };
         let app = FicflowApp::with_config(&ctx, config)
             .expect("FicflowApp::with_config failed in test harness");
@@ -233,6 +234,7 @@ impl GuiHarness {
             notifier: self.notifier.clone(),
             request_gap: Duration::ZERO,
             system_tray: false,
+            login_start: None,
         };
         self.app = FicflowApp::with_config(&self.ctx, config)
             .expect("FicflowApp::with_config failed on restart");
