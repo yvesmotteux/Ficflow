@@ -19,6 +19,8 @@ enum ModalAction {
     AddFic(AddRequest),
     RestoreBackup(PathBuf),
     ClearInbox,
+    Subscribe(SubscriptionTarget),
+    Unsubscribe(u64),
     Quit,
 }
 
@@ -108,6 +110,23 @@ impl FicflowApp {
                 inbox_modal::draw_clear_confirm(ctx, self.cache.inbox.len()),
                 |()| ModalAction::ClearInbox,
             ),
+            ActiveModal::NewSubscription(state) => on_submit(
+                subscription_modals::draw_new(ctx, state),
+                ModalAction::Subscribe,
+            ),
+            ActiveModal::DeleteSubscription(id) => {
+                let id = *id;
+                let label = self
+                    .cache
+                    .subscriptions
+                    .iter()
+                    .find(|s| s.id == id)
+                    .map_or_else(|| "this subscription".to_string(), Subscription::label);
+                on_submit(
+                    subscription_modals::draw_delete_confirm(ctx, &label),
+                    |()| ModalAction::Unsubscribe(id),
+                )
+            }
         };
         if !matches!(action, ModalAction::None) {
             self.active_modal = ActiveModal::None;
@@ -144,6 +163,8 @@ impl FicflowApp {
                     self.toasts.error(err.to_string());
                 }
             }
+            ModalAction::Subscribe(target) => self.subscribe_to(target),
+            ModalAction::Unsubscribe(id) => self.unsubscribe(id),
             ModalAction::Quit => {
                 self.confirm_quit();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

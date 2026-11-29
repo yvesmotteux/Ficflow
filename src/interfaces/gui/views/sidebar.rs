@@ -80,6 +80,15 @@ pub fn draw(ui: &mut Ui, state: SidebarState<'_>) -> Outcome {
             view_row(
                 ui,
                 current_view,
+                View::Subscriptions,
+                "Subscriptions",
+                None,
+                None,
+                None,
+            );
+            view_row(
+                ui,
+                current_view,
                 View::Tasks,
                 "Tasks",
                 None,

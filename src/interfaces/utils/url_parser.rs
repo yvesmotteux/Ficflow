@@ -2,6 +2,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::domain::subscription::SubscriptionTarget;
+
 static WORK_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:archiveofourown\.org/|//)works/(\d+)(?:/|$)").expect("valid work URL regex")
 });
@@ -107,6 +109,58 @@ pub fn marked_for_later_list(user: &str) -> Ao3List {
         format!("/users/{user}/readings?show=to-read"),
         "Marked for Later".to_string(),
     )
+}
+
+pub fn parse_subscription(input: &str) -> Option<SubscriptionTarget> {
+    let input = input.trim();
+    if is_username(input) {
+        return Some(SubscriptionTarget::User {
+            name: input.to_string(),
+            pseud: None,
+        });
+    }
+    match parse_import_input(input) {
+        ImportInput::Profile { user, pseud } => {
+            Some(SubscriptionTarget::User { name: user, pseud })
+        }
+        ImportInput::List(list) => {
+            let segments: Vec<&str> = list.path.split('/').filter(|s| !s.is_empty()).collect();
+            match segments.as_slice() {
+                ["users", user, "works"] => Some(SubscriptionTarget::User {
+                    name: user.to_string(),
+                    pseud: None,
+                }),
+                ["users", user, "pseuds", pseud, "works"] => Some(SubscriptionTarget::User {
+                    name: user.to_string(),
+                    pseud: Some(pseud.to_string()),
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+pub fn author_subscription(author: &str) -> Option<SubscriptionTarget> {
+    let user = match author
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+    {
+        Some((_, user)) => user,
+        None => author,
+    };
+    (is_username(user) && user != "orphan_account" && author != "Anonymous").then(|| {
+        SubscriptionTarget::User {
+            name: user.to_string(),
+            pseud: None,
+        }
+    })
+}
+
+fn is_username(input: &str) -> bool {
+    !input.is_empty()
+        && input.parse::<u64>().is_err()
+        && input.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 fn list(path: String, label: String) -> Ao3List {

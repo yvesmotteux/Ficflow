@@ -2,7 +2,7 @@ use chrono::Utc;
 use egui::{Align, Layout, RichText, ScrollArea, Ui};
 
 use super::super::format::relative_time;
-use super::super::tasks::{TaskExecutor, TaskKind, TaskState, TaskStatus};
+use super::super::tasks::{ImportSource, TaskExecutor, TaskKind, TaskState, TaskStatus};
 use super::super::theme;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -89,6 +89,17 @@ pub fn draw(ui: &mut Ui, state: TasksViewState<'_>) {
                             TaskStatus::Cancelled => {
                                 ui.label(RichText::new("Cancelled").weak());
                             }
+                            TaskStatus::NeedsConfirmation(_)
+                                if is_first_subscription_check(task) =>
+                            {
+                                if ui.button("Import all").clicked() {
+                                    executor.confirm_import(task.id);
+                                }
+                                if ui.button("Only new works from now on").clicked() {
+                                    executor.only_new_from_now(task.id);
+                                }
+                                ui.label(RichText::new("Waiting for you").color(warning(ui)));
+                            }
                             TaskStatus::NeedsConfirmation(_) => {
                                 if ui.button("Cancel").clicked() {
                                     executor.cancel_import(task.id);
@@ -131,6 +142,15 @@ pub fn draw(ui: &mut Ui, state: TasksViewState<'_>) {
                 ui.separator();
             }
         });
+}
+
+fn is_first_subscription_check(task: &TaskState) -> bool {
+    matches!(
+        task.kind,
+        TaskKind::Import {
+            source: ImportSource::Subscription { first: true, .. }
+        }
+    )
 }
 
 fn warning(ui: &Ui) -> egui::Color32 {

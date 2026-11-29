@@ -11,6 +11,7 @@ pub mod inbox_modal;
 pub mod quit_modal;
 pub mod restore_modal;
 pub mod shelf_modals;
+pub mod subscription_modals;
 
 use egui::{Context, Response, Ui, Window};
 

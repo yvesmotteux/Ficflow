@@ -30,6 +30,7 @@ impl FicflowApp {
         self.handle_shortcuts(&ctx);
         self.ao3_account.poll();
         self.maybe_sync_marked_for_later();
+        self.maybe_check_subscriptions();
         self.open_inbox_if_requested(&ctx);
         let on_settings = matches!(self.current_view, View::Settings);
         if on_settings && !self.was_on_settings {
@@ -293,6 +294,7 @@ impl FicflowApp {
         let mut table_outcome = TableOutcome::default();
         let mut empty_area_clicked = false;
         let mut inbox_outcome = inbox_view::Outcome::None;
+        let mut subscriptions_outcome = subscriptions_view::Outcome::None;
         let prev_selection = self.selection.current().clone();
         let view_title = self.current_view.header_title(&self.cache.shelves);
         egui::CentralPanel::default().show(host, |ui| {
@@ -327,6 +329,13 @@ impl FicflowApp {
                         |id| fics.iter().any(|f| f.id == id),
                         |id| epubs.has(id),
                     );
+                }
+                View::Subscriptions => {
+                    let executor = &self.task_executor;
+                    subscriptions_outcome =
+                        subscriptions_view::draw(ui, &self.cache.subscriptions, |id| {
+                            executor.is_checking_subscription(id)
+                        });
                 }
                 View::Tasks => tasks_view::draw(
                     ui,
@@ -396,6 +405,7 @@ impl FicflowApp {
             }
         });
         self.handle_inbox_outcome(host.ctx(), inbox_outcome);
+        self.handle_subscriptions_outcome(subscriptions_outcome);
         if empty_area_clicked && self.current_view.shows_library() {
             self.clear_selection();
         }
