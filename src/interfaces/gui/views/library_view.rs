@@ -729,10 +729,16 @@ fn render_cell(
         _ => {}
     }
     let mut text = RichText::new(row_text(cells, row, column));
+    let mut removed = false;
     match row {
         LibraryRow::Series { .. } => text = text.strong(),
         LibraryRow::Missing { .. } | LibraryRow::Hidden { .. } => text = text.italics().weak(),
-        LibraryRow::Fic { .. } => {}
+        LibraryRow::Fic { fic, .. } => {
+            removed = column == ColumnKey::Title && cells.fics[fic].removed_from_ao3;
+            if removed {
+                text = text.color(theme::error(ui.visuals()));
+            }
+        }
     }
     // `selectable(false)`: a default `Label` swallows row-click events
     // for text-selection.
@@ -745,7 +751,10 @@ fn render_cell(
             },
         );
     } else {
-        ui.add(label);
+        let response = ui.add(label);
+        if removed {
+            response.on_hover_text("Seems to have been removed from AO3");
+        }
     }
     arrow
 }
