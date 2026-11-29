@@ -121,7 +121,7 @@ pub fn parse_subscription(input: &str, bare_name: SubscriptionKind) -> Option<Su
         return match bare_name {
             SubscriptionKind::User => Some(SubscriptionTarget::User { name, pseud: None }),
             SubscriptionKind::Collection => Some(SubscriptionTarget::Collection { name }),
-            SubscriptionKind::Series => None,
+            SubscriptionKind::Series | SubscriptionKind::Search => None,
         };
     }
     match parse_import_input(input) {
@@ -129,24 +129,75 @@ pub fn parse_subscription(input: &str, bare_name: SubscriptionKind) -> Option<Su
             Some(SubscriptionTarget::User { name: user, pseud })
         }
         ImportInput::List(list) => {
-            let segments: Vec<&str> = list.path.split('/').filter(|s| !s.is_empty()).collect();
-            match segments.as_slice() {
-                ["users", user, "works"] => Some(SubscriptionTarget::User {
+            let (path, query) = match list.path.split_once('?') {
+                Some((path, query)) => (path, Some(query)),
+                None => (list.path.as_str(), None),
+            };
+            let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+            let search = || {
+                Some(SubscriptionTarget::Search {
+                    path: list.path.clone(),
+                })
+            };
+            match (segments.as_slice(), query) {
+                (["users", user, "works"], None) => Some(SubscriptionTarget::User {
                     name: user.to_string(),
                     pseud: None,
                 }),
-                ["users", user, "pseuds", pseud, "works"] => Some(SubscriptionTarget::User {
-                    name: user.to_string(),
-                    pseud: Some(pseud.to_string()),
-                }),
-                ["collections", name, "works"] => Some(SubscriptionTarget::Collection {
+                (["users", user, "pseuds", pseud, "works"], None) => {
+                    Some(SubscriptionTarget::User {
+                        name: user.to_string(),
+                        pseud: Some(pseud.to_string()),
+                    })
+                }
+                (["collections", name, "works"], None) => Some(SubscriptionTarget::Collection {
                     name: name.to_string(),
                 }),
-                ["series", id] => id.parse().ok().map(|id| SubscriptionTarget::Series { id }),
+                (["series", id], _) => id.parse().ok().map(|id| SubscriptionTarget::Series { id }),
+                (["users", _, "works"], Some(_))
+                | (["users", _, "pseuds", _, "works"], Some(_))
+                | (["collections", _, "works"], Some(_))
+                | (["tags", _, "works"], _)
+                | (["works"], Some(_))
+                | (["works", "search"], Some(_)) => search(),
                 _ => None,
             }
         }
         _ => None,
+    }
+}
+
+const SEARCH_LABEL_KEYS: [&str; 6] = [
+    "work_search[query]",
+    "work_search[fandom_names]",
+    "work_search[relationship_names]",
+    "work_search[character_names]",
+    "work_search[freeform_names]",
+    "work_search[other_tag_names]",
+];
+
+pub fn search_label(path: &str) -> String {
+    let (base, query) = path.split_once('?').unwrap_or((path, ""));
+    let segments: Vec<&str> = base.split('/').filter(|s| !s.is_empty()).collect();
+    let mut parts = Vec::new();
+    match segments.as_slice() {
+        ["tags", tag, ..] | ["collections", tag, ..] | ["users", tag, ..] => {
+            parts.push(decode(tag))
+        }
+        _ => {}
+    }
+    for param in query.split('&') {
+        let Some((key, value)) = param.split_once('=') else {
+            continue;
+        };
+        if SEARCH_LABEL_KEYS.contains(&decode(key).as_str()) && !value.is_empty() {
+            parts.push(decode(value));
+        }
+    }
+    if parts.is_empty() {
+        "AO3 search".to_string()
+    } else {
+        parts.join(" \u{00B7} ")
     }
 }
 
