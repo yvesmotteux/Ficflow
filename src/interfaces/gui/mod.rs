@@ -18,7 +18,9 @@ mod widgets;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod window_activation;
 
+use std::cell::RefCell;
 use std::process::ExitCode;
+use std::rc::Rc;
 
 pub use app::{FicflowApp, FicflowConfig, InitError};
 pub use config::{AppConfig, ColumnKey, SortDirection, SortPref, ThemeChoice};
@@ -28,6 +30,25 @@ pub use tasks::{IMPORT_LIMIT, ImportSource, TaskKind, TaskState, TaskStatus};
 pub use view::View;
 
 pub fn run_gui() -> ExitCode {
+    let app = match FicflowApp::without_window(FicflowConfig::default()) {
+        Ok(app) => Rc::new(RefCell::new(app)),
+        Err(err) => {
+            log::error!("Failed to initialise GUI: {}", err);
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = open_window(&app);
+    app.borrow_mut().detach_window();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            log::error!("GUI failed to start: {}", err);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn open_window(app: &Rc<RefCell<FicflowApp>>) -> eframe::Result {
     // Borderless + transparent so the Art Nouveau chrome paints in
     // place of the OS title bar (`FicflowApp::clear_color` returns
     // `[0;4]` so the alpha channel reaches the compositor).
@@ -49,24 +70,29 @@ pub fn run_gui() -> ExitCode {
         persist_window: true,
         ..Default::default()
     };
-
-    let result = eframe::run_native(
+    let app = Rc::clone(app);
+    eframe::run_native(
         "Ficflow",
         native_options,
-        Box::new(|cc| {
-            let app = FicflowApp::new(cc).map_err(|e| {
-                log::error!("Failed to initialise GUI: {}", e);
-                Box::new(e) as Box<dyn std::error::Error + Send + Sync>
-            })?;
-            Ok(Box::new(app))
+        Box::new(move |cc| {
+            app.borrow_mut().attach_window(&cc.egui_ctx);
+            Ok(Box::new(Window(app)))
         }),
-    );
+    )
+}
 
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
-            log::error!("GUI failed to start: {}", err);
-            ExitCode::FAILURE
-        }
+struct Window(Rc<RefCell<FicflowApp>>);
+
+impl eframe::App for Window {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        eframe::App::ui(&mut *self.0.borrow_mut(), ui, frame);
+    }
+
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        eframe::App::clear_color(&*self.0.borrow(), visuals)
+    }
+
+    fn on_exit(&mut self) {
+        eframe::App::on_exit(&mut *self.0.borrow_mut());
     }
 }

@@ -28,9 +28,8 @@ impl FicflowApp {
         self.sync_text_zoom(&ctx);
         self.handle_close_request(&ctx);
         self.handle_shortcuts(&ctx);
-        self.ao3_account.poll();
-        self.maybe_sync_marked_for_later();
-        self.maybe_check_subscriptions();
+        self.window_focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
+        self.background_tick();
         self.open_inbox_if_requested(&ctx);
         let on_settings = matches!(self.current_view, View::Settings);
         if on_settings && !self.was_on_settings {
@@ -57,7 +56,9 @@ impl FicflowApp {
                 });
             });
         self.paint_modals(&ctx);
-        self.drain_worker_events(&ctx);
+        if self.task_executor.has_running() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
         self.draw_drag_preview(&ctx);
         self.toasts.show(&ctx);
 
@@ -455,7 +456,7 @@ impl FicflowApp {
             self.set_series_collapsed(series_id, collapsed);
         }
     }
-    pub(super) fn drain_worker_events(&mut self, ctx: &egui::Context) {
+    pub(super) fn drain_worker_events(&mut self) {
         let completions = self.task_executor.take_completions();
         if !completions.is_empty() {
             for title in &completions {
@@ -500,7 +501,7 @@ impl FicflowApp {
                 };
             }
             self.cache.reload_inbox(&self.connection);
-            self.notify_inbox(ctx, &new_messages);
+            self.notify_inbox(&new_messages);
         }
         for found in self.task_executor.take_finished_manual_checks() {
             match found {
@@ -524,9 +525,6 @@ impl FicflowApp {
                 .success(format!("Refreshed {} fanfiction(s)", refreshes.len()));
             self.cache.reload_fics(&self.connection);
             self.refresh_shelf_members();
-        }
-        if self.task_executor.has_running() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
 }

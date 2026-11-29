@@ -112,6 +112,8 @@ pub struct FicflowApp {
     notifier: Arc<dyn DesktopNotifier>,
     inbox_requested: Arc<Mutex<Option<Option<String>>>>,
     pending_activation_token: Option<String>,
+    window: Arc<Mutex<Option<egui::Context>>>,
+    window_focused: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -172,17 +174,18 @@ impl Default for FicflowConfig {
 }
 
 impl FicflowApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, InitError> {
-        Self::with_config(&cc.egui_ctx, FicflowConfig::default())
-    }
-
     /// `&egui::Context` (not `&CreationContext`) so headless tests can
     /// build the app without an eframe runtime. The worker thread
     /// opens its own connection to the same `db_path` since
     /// `Connection: !Send`.
     pub fn with_config(ctx: &egui::Context, config: FicflowConfig) -> Result<Self, InitError> {
-        theme::install_fonts(ctx);
-        let mut app_config = AppConfig::load();
+        let mut app = Self::without_window(config)?;
+        app.attach_window(ctx);
+        Ok(app)
+    }
+
+    pub fn without_window(config: FicflowConfig) -> Result<Self, InitError> {
+        let app_config = AppConfig::load();
         let db_path = match &config.db_path {
             Some(path) => path.clone(),
             None => app_config
@@ -193,8 +196,6 @@ impl FicflowApp {
         let connection = open_configured_db(&db_path).map_err(InitError::Database)?;
         let cache = LibraryCache::load(&connection);
         let chrome = FrameChrome::new().map_err(InitError::Chrome)?;
-        app_config.text_zoom = config::set_zoom(ctx, app_config.text_zoom);
-        config::set_theme(ctx, app_config.theme);
         let sort = app_config.default_sort;
         let current_view = app_config
             .last_view
@@ -240,12 +241,43 @@ impl FicflowApp {
             notifier: config.notifier,
             inbox_requested: Arc::new(Mutex::new(None)),
             pending_activation_token: None,
+            window: Arc::new(Mutex::new(None)),
+            window_focused: false,
         };
         // Restoring straight into a shelf view skips the sidebar's
         // prev/post diff (see `paint_sidebar`) that normally populates
         // `shelf_members` on a view change, so do it explicitly here.
         app.refresh_shelf_members();
         Ok(app)
+    }
+
+    pub fn attach_window(&mut self, ctx: &egui::Context) {
+        theme::install_fonts(ctx);
+        self.config.text_zoom = config::set_zoom(ctx, self.config.text_zoom);
+        config::set_theme(ctx, self.config.theme);
+        self.chrome.forget_textures();
+        self.initial_window_state_applied = false;
+        self.toasts.dismiss_all_toasts();
+        *self.window.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctx.clone());
+    }
+
+    pub fn detach_window(&mut self) {
+        *self.window.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.window_focused = false;
+    }
+
+    pub fn has_window(&self) -> bool {
+        self.window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    pub fn background_tick(&mut self) {
+        self.ao3_account.poll();
+        self.maybe_sync_marked_for_later();
+        self.maybe_check_subscriptions();
+        self.drain_worker_events();
     }
 
     // ---- Read-only accessors ----
@@ -577,21 +609,22 @@ impl FicflowApp {
         self.save_config();
     }
 
-    fn notify_inbox(&self, ctx: &egui::Context, messages: &[InboxMessage]) {
-        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
-        if !self.config.desktop_notifications || focused {
+    fn notify_inbox(&self, messages: &[InboxMessage]) {
+        if !self.config.desktop_notifications || self.window_focused {
             return;
         }
         let Some(notification) = inbox_notification(messages) else {
             return;
         };
         let requested = Arc::clone(&self.inbox_requested);
-        let ctx = ctx.clone();
+        let window = Arc::clone(&self.window);
         self.notifier.notify(
             notification,
             Box::new(move |token| {
                 *requested.lock().unwrap_or_else(|e| e.into_inner()) = Some(token);
-                ctx.request_repaint();
+                if let Some(ctx) = window.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                    ctx.request_repaint();
+                }
             }),
         );
     }
