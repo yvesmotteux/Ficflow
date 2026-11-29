@@ -10,6 +10,7 @@ mod tests {
     use ficflow::domain::inbox::MessageContent;
     use ficflow::domain::subscription::{SubscriptionOps, SubscriptionTarget, Watermark};
     use ficflow::infrastructure::SqliteRepository;
+    use ficflow::infrastructure::external::ao3::parser::parse_series_page;
     use ficflow::interfaces::gui::{ImportSource, TaskKind, TaskState, TaskStatus};
 
     use crate::common::fixtures;
@@ -453,5 +454,84 @@ mod tests {
 
         assert_eq!(h.app.fics().len(), 20);
         assert!(new_work_messages(&h).is_empty());
+    }
+
+    const SERIES_ID: u64 = 6653231;
+    const SERIES_PATH: &str = "/series/6653231";
+    const LAST_PART: u64 = 96172631;
+
+    fn series_target() -> SubscriptionTarget {
+        SubscriptionTarget::Series { id: SERIES_ID }
+    }
+
+    fn series_parts() -> Vec<u64> {
+        ["series_p1", "series_p2"]
+            .iter()
+            .flat_map(|page| {
+                parse_series_page(SERIES_ID, &fixture(&format!("lists/{page}")))
+                    .unwrap()
+                    .series
+                    .works
+            })
+            .map(|work| work.work_id)
+            .collect()
+    }
+
+    #[test]
+    fn subscribing_to_a_series_adds_its_parts_and_shows_its_title() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        serve_pages(&server, SERIES_PATH, &["series_p1", "series_p2"]);
+        let mut h = fresh_harness(&server);
+
+        h.app.subscribe_to(series_target());
+        assert!(h.wait_for_tasks(2000));
+        settle(&mut h);
+
+        assert_eq!(h.app.fics().len(), 31);
+        assert!(h.app.inbox_messages().is_empty());
+        assert_eq!(
+            h.app.subscriptions()[0].label(),
+            "Series Arslan-tober 2026: Tiny Tales"
+        );
+        assert!(h.app.is_subscribed(&series_target()));
+    }
+
+    #[test]
+    fn a_series_check_adds_only_the_parts_it_has_not_seen() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        serve_pages(&server, SERIES_PATH, &["series_p1", "series_p2"]);
+        let seen: Vec<u64> = series_parts()
+            .into_iter()
+            .filter(|id| *id != LAST_PART)
+            .collect();
+        let (conn, db_path, td) = fixtures::given_test_database();
+        let repo = SqliteRepository::new(&conn);
+        let subscription = repo.add_subscription(&series_target()).unwrap();
+        repo.mark_subscription_checked(subscription.id, Utc::now() - chrono::Duration::hours(7))
+            .unwrap();
+        repo.set_subscription_watermark(
+            subscription.id,
+            &Watermark {
+                day: day(2026, 11, 1),
+                ids: seen,
+            },
+        )
+        .unwrap();
+        let mut h = GuiHarness::with_db(vec![server.base_url()], conn, db_path, td);
+
+        assert!(wait_until(&mut h, 400, |h| new_work_messages(h).len() == 1));
+        settle(&mut h);
+
+        assert_eq!(
+            new_work_messages(&h),
+            vec![(
+                LAST_PART,
+                "Series Arslan-tober 2026: Tiny Tales".to_string()
+            )]
+        );
+        assert_eq!(h.app.fics().len(), 1);
+        assert!(in_library(&h, LAST_PART));
     }
 }

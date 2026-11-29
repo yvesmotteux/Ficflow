@@ -26,6 +26,14 @@ pub enum MessageContent {
         fandoms: Vec<String>,
         subscription: String,
     },
+    NewSeriesPart {
+        fic_id: u64,
+        title: String,
+        authors: Vec<String>,
+        series_id: u64,
+        series_title: String,
+        part: u32,
+    },
 }
 
 impl MessageContent {
@@ -33,7 +41,8 @@ impl MessageContent {
         match self {
             MessageContent::NewChapters { fic_id, .. }
             | MessageContent::RemovedFromAo3 { fic_id, .. }
-            | MessageContent::NewFromSubscription { fic_id, .. } => Some(*fic_id),
+            | MessageContent::NewFromSubscription { fic_id, .. }
+            | MessageContent::NewSeriesPart { fic_id, .. } => Some(*fic_id),
         }
     }
 }

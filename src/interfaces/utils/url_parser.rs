@@ -113,12 +113,16 @@ pub fn marked_for_later_list(user: &str) -> Ao3List {
 
 pub fn parse_subscription(input: &str, bare_name: SubscriptionKind) -> Option<SubscriptionTarget> {
     let input = input.trim();
+    if let (SubscriptionKind::Series, Ok(id)) = (bare_name, input.parse::<u64>()) {
+        return Some(SubscriptionTarget::Series { id });
+    }
     if is_username(input) {
         let name = input.to_string();
-        return Some(match bare_name {
-            SubscriptionKind::User => SubscriptionTarget::User { name, pseud: None },
-            SubscriptionKind::Collection => SubscriptionTarget::Collection { name },
-        });
+        return match bare_name {
+            SubscriptionKind::User => Some(SubscriptionTarget::User { name, pseud: None }),
+            SubscriptionKind::Collection => Some(SubscriptionTarget::Collection { name }),
+            SubscriptionKind::Series => None,
+        };
     }
     match parse_import_input(input) {
         ImportInput::Profile { user, pseud } => {
@@ -138,6 +142,7 @@ pub fn parse_subscription(input: &str, bare_name: SubscriptionKind) -> Option<Su
                 ["collections", name, "works"] => Some(SubscriptionTarget::Collection {
                     name: name.to_string(),
                 }),
+                ["series", id] => id.parse().ok().map(|id| SubscriptionTarget::Series { id }),
                 _ => None,
             }
         }

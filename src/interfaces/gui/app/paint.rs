@@ -490,6 +490,9 @@ impl FicflowApp {
                         "New work \u{201C}{}\u{201D} from {}",
                         title, subscription
                     )),
+                    MessageContent::NewSeriesPart { series_title, .. } => self
+                        .toasts
+                        .info(format!("New part of \u{201C}{}\u{201D}", series_title)),
                     MessageContent::RemovedFromAo3 { title, .. } => self.toasts.warning(format!(
                         "\u{201C}{}\u{201D} seems to have been removed from AO3",
                         title
@@ -512,6 +515,7 @@ impl FicflowApp {
         }
         if self.task_executor.take_library_changed() {
             self.cache.reload_fics(&self.connection);
+            self.cache.reload_subscriptions(&self.connection);
             self.refresh_shelf_members();
         }
         let refreshes = self.task_executor.take_refreshes();

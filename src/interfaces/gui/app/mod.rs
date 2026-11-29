@@ -435,7 +435,16 @@ impl FicflowApp {
     }
 
     pub fn subscribe_to(&mut self, target: SubscriptionTarget) {
-        match subscribe(&self.repo(), &target) {
+        let title = match &target {
+            SubscriptionTarget::Series { id } => self
+                .cache
+                .series
+                .iter()
+                .find(|s| s.id == *id)
+                .map(|s| s.title.clone()),
+            _ => None,
+        };
+        match subscribe(&self.repo(), &target, title.as_deref()) {
             Ok(subscription) => {
                 self.toasts
                     .success(format!("Subscribed to {}", subscription.label()));
@@ -751,6 +760,10 @@ impl FicflowApp {
             }
             inbox_view::Outcome::OpenEpub { message_id, fic_id } => {
                 self.open_path(&self.epubs.path(fic_id));
+                self.mark_inbox_message_read(message_id)
+            }
+            inbox_view::Outcome::AddToLibrary { message_id, fic_id } => {
+                self.submit_add_fic(fic_id.to_string());
                 self.mark_inbox_message_read(message_id)
             }
             inbox_view::Outcome::Delete(message_id) => self.delete_inbox_message(message_id),

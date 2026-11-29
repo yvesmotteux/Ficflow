@@ -8,6 +8,11 @@ mod tests {
 
     use ficflow::application::background_refresh::RefreshSchedule;
     use ficflow::domain::fanfiction::{Fanfiction, ReadingStatus};
+    use ficflow::domain::inbox::MessageContent;
+    use ficflow::domain::series::{Series, SeriesOps};
+    use ficflow::domain::subscription::{SubscriptionOps, SubscriptionTarget};
+    use ficflow::infrastructure::SqliteRepository;
+    use ficflow::infrastructure::external::ao3::parser::parse_series_page;
     use ficflow::interfaces::gui::{TaskKind, TaskStatus};
 
     use crate::common::fixtures;
@@ -170,5 +175,114 @@ mod tests {
         idle(&mut h);
         work.assert_calls(0);
         assert!(h.app.inbox_messages().is_empty());
+    }
+
+    const SERIES_ID: u64 = 6653231;
+    const LAST_PART: u64 = 96172631;
+
+    fn serve_series(server: &MockServer) -> httpmock::Mock<'_> {
+        let p2 = std::fs::read_to_string("tests/fixtures/lists/series_p2.html").unwrap();
+        server.mock(|when, then| {
+            when.method(GET)
+                .path(format!("/series/{SERIES_ID}"))
+                .query_param("page", "2");
+            then.status(200).body(p2);
+        });
+        let p1 = std::fs::read_to_string("tests/fixtures/lists/series_p1.html").unwrap();
+        server.mock(|when, then| {
+            when.method(GET)
+                .path(format!("/series/{SERIES_ID}"))
+                .query_param_missing("page");
+            then.status(200).body(p1);
+        })
+    }
+
+    fn known_series() -> Series {
+        let mut series = Vec::new();
+        for page in ["series_p1", "series_p2"] {
+            let html =
+                std::fs::read_to_string(format!("tests/fixtures/lists/{page}.html")).unwrap();
+            series.push(parse_series_page(SERIES_ID, &html).unwrap().series);
+        }
+        let mut known = series.remove(0);
+        known.works.extend(series.remove(0).works);
+        known.works.retain(|work| work.work_id != LAST_PART);
+        known.last_checked_date = Utc::now() - chrono::Duration::days(2);
+        known
+    }
+
+    fn boot_with_series(server: &MockServer, subscribe: bool) -> GuiHarness {
+        boot_with(server, known_series(), subscribe)
+    }
+
+    fn boot_with(server: &MockServer, series: Series, subscribe: bool) -> GuiHarness {
+        let (conn, db_path, td) = fixtures::given_test_database();
+        let repo = SqliteRepository::new(&conn);
+        repo.save_series(&series).unwrap();
+        if subscribe {
+            let subscription = repo
+                .add_subscription(&SubscriptionTarget::Series { id: SERIES_ID })
+                .unwrap();
+            repo.mark_subscription_checked(subscription.id, Utc::now())
+                .unwrap();
+        }
+        GuiHarness::with_background_refresh(vec![server.base_url()], conn, db_path, td, schedule())
+    }
+
+    #[test]
+    fn a_new_part_of_a_series_in_the_library_is_announced_but_not_added() {
+        let server = MockServer::start();
+        let pages = serve_series(&server);
+        let mut h = boot_with_series(&server, false);
+
+        assert!(wait_until(&mut h, 400, |h| !h
+            .app
+            .inbox_messages()
+            .is_empty()));
+        idle(&mut h);
+
+        let messages = h.app.inbox_messages();
+        assert_eq!(messages.len(), 1);
+        match &messages[0].content {
+            MessageContent::NewSeriesPart {
+                fic_id,
+                series_title,
+                part,
+                ..
+            } => {
+                assert_eq!(*fic_id, LAST_PART);
+                assert_eq!(series_title, "Arslan-tober 2026: Tiny Tales");
+                assert_eq!(*part, 31);
+            }
+            other => panic!("expected a new series part, got {other:?}"),
+        }
+        assert!(h.app.fics().is_empty());
+        assert!(h.app.task_states().is_empty());
+        pages.assert_calls(1);
+    }
+
+    #[test]
+    fn a_followed_series_is_left_to_its_subscription() {
+        let server = MockServer::start();
+        let pages = serve_series(&server);
+        let mut h = boot_with_series(&server, true);
+
+        idle(&mut h);
+
+        pages.assert_calls(0);
+        assert!(h.app.inbox_messages().is_empty());
+    }
+
+    #[test]
+    fn a_finished_series_only_gets_the_occasional_check() {
+        let server = MockServer::start();
+        let pages = serve_series(&server);
+        let mut finished = known_series();
+        finished.complete = true;
+        let mut h = boot_with(&server, finished, false);
+
+        idle(&mut h);
+
+        pages.assert_calls(0);
     }
 }

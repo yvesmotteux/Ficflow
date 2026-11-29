@@ -231,6 +231,26 @@ mod subscriptions {
     }
 
     #[test]
+    fn a_series_can_be_given_by_number_or_link() {
+        let series = Some(SubscriptionTarget::Series { id: 6653231 });
+        assert_eq!(
+            parse_subscription("6653231", SubscriptionKind::Series),
+            series
+        );
+        assert_eq!(
+            parse_subscription(
+                "https://archiveofourown.org/series/6653231",
+                SubscriptionKind::User
+            ),
+            series
+        );
+        assert_eq!(
+            parse_subscription("Tiny_Tales", SubscriptionKind::Series),
+            None
+        );
+    }
+
+    #[test]
     fn other_inputs_are_not_authors() {
         for input in [
             "",
