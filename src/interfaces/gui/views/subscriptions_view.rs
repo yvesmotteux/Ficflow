@@ -37,8 +37,8 @@ pub fn draw(
         ui.add_space(8.0);
         ui.label(
             RichText::new(
-                "Follow an AO3 author: their new works are added to your library \
-                 and show up in your Inbox.",
+                "Follow an AO3 author or collection: new works are added to your \
+                 library and show up in your Inbox.",
             )
             .italics()
             .weak(),
