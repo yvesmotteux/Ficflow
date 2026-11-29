@@ -534,4 +534,33 @@ mod tests {
         assert_eq!(h.app.fics().len(), 1);
         assert!(in_library(&h, LAST_PART));
     }
+
+    #[test]
+    fn a_search_subscription_reads_results_newest_updated_first() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        serve_author(&server);
+        let results = server.mock(|when, then| {
+            when.method(GET)
+                .path("/works/search")
+                .query_param("work_search[query]", "Arslan")
+                .query_param("work_search[sort_column]", "revised_at");
+            then.status(200).body(fixture("lists/user_works_p1"));
+        });
+        let mut h = fresh_harness(&server);
+        let search = SubscriptionTarget::Search {
+            path: "/works/search?work_search%5Bquery%5D=Arslan&work_search%5Bsort_column%5D=hits"
+                .to_string(),
+        };
+
+        h.app.subscribe_to(search.clone());
+        assert!(h.wait_for_tasks(2000));
+        settle(&mut h);
+
+        results.assert_calls(1);
+        assert_eq!(h.app.fics().len(), 42);
+        assert_eq!(h.app.subscriptions()[0].label(), "Search: Arslan");
+        assert!(h.app.inbox_messages().is_empty());
+        assert_eq!(stored_watermark(&h).map(|w| w.day), Some(day(2026, 11, 25)));
+    }
 }
