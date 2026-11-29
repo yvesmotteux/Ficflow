@@ -745,7 +745,11 @@ impl SubscriptionOps for SqliteRepository<'_> {
         let created_at = Utc::now();
         let inserted = self.conn.execute(
             "INSERT OR IGNORE INTO subscription (kind, target, created_at) VALUES (?1, ?2, ?3)",
-            params![target.kind(), target.key(), created_at.to_rfc3339()],
+            params![
+                target.kind().as_str(),
+                target.key(),
+                created_at.to_rfc3339()
+            ],
         )?;
         if inserted == 0 {
             return Err(FicflowError::AlreadySubscribed {

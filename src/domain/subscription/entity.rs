@@ -1,14 +1,33 @@
 use chrono::{DateTime, Utc};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SubscriptionKind {
+    User,
+    Collection,
+}
+
+impl SubscriptionKind {
+    pub const ALL: [SubscriptionKind; 2] = [SubscriptionKind::User, SubscriptionKind::Collection];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SubscriptionKind::User => "user",
+            SubscriptionKind::Collection => "collection",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SubscriptionTarget {
     User { name: String, pseud: Option<String> },
+    Collection { name: String },
 }
 
 impl SubscriptionTarget {
-    pub fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> SubscriptionKind {
         match self {
-            SubscriptionTarget::User { .. } => "user",
+            SubscriptionTarget::User { .. } => SubscriptionKind::User,
+            SubscriptionTarget::Collection { .. } => SubscriptionKind::Collection,
         }
     }
 
@@ -19,6 +38,7 @@ impl SubscriptionTarget {
                 name,
                 pseud: Some(pseud),
             } => format!("{name}/{pseud}"),
+            SubscriptionTarget::Collection { name } => name.clone(),
         }
     }
 
@@ -34,6 +54,9 @@ impl SubscriptionTarget {
                     pseud: None,
                 },
             }),
+            "collection" => Some(SubscriptionTarget::Collection {
+                name: key.to_string(),
+            }),
             _ => None,
         }
     }
@@ -45,6 +68,7 @@ impl SubscriptionTarget {
                 name,
                 pseud: Some(pseud),
             } => format!("Works by {pseud} ({name})"),
+            SubscriptionTarget::Collection { name } => format!("Collection {name}"),
         }
     }
 
@@ -55,6 +79,7 @@ impl SubscriptionTarget {
                 name,
                 pseud: Some(pseud),
             } => format!("/users/{name}/pseuds/{pseud}/works"),
+            SubscriptionTarget::Collection { name } => format!("/collections/{name}/works"),
         }
     }
 }
