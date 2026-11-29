@@ -1,9 +1,11 @@
 use chrono::{DateTime, Utc};
 
 use super::import_fics::{ImportPlan, is_in_library};
+use super::sync_series::sync_series;
 use crate::domain::fanfiction::{Fanfiction, FanfictionFetcher, FanfictionOps, WorkList};
 use crate::domain::inbox::{InboxMessage, InboxOps, MessageContent};
-use crate::domain::subscription::{SubscriptionOps, Watermark};
+use crate::domain::series::SeriesOps;
+use crate::domain::subscription::{SubscriptionOps, SubscriptionTarget, Watermark};
 use crate::error::FicflowError;
 
 pub fn mark_subscription_checked(
@@ -31,11 +33,29 @@ pub fn plan_subscription_check(
     fetcher: &dyn FanfictionFetcher,
     fanfiction_ops: &dyn FanfictionOps,
     subscription_ops: &dyn SubscriptionOps,
+    series_ops: &dyn SeriesOps,
     subscription_id: u64,
     first: bool,
     limit: Option<usize>,
 ) -> Result<ImportPlan, FicflowError> {
     let subscription = subscription_ops.get_subscription(subscription_id)?;
+    if let SubscriptionTarget::Series { id } = subscription.target {
+        let seen = if first {
+            None
+        } else {
+            subscription.watermark.as_ref()
+        };
+        return plan_series_check(
+            fetcher,
+            fanfiction_ops,
+            subscription_ops,
+            series_ops,
+            subscription_id,
+            id,
+            seen,
+            limit,
+        );
+    }
     let path = subscription.target.list_path();
     let since = if first {
         None
@@ -81,6 +101,48 @@ pub fn plan_subscription_check(
         });
     }
     save(next)?;
+    let already = candidates.len() - new_ids.len();
+    Ok(ImportPlan::Add { new_ids, already })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_series_check(
+    fetcher: &dyn FanfictionFetcher,
+    fanfiction_ops: &dyn FanfictionOps,
+    subscription_ops: &dyn SubscriptionOps,
+    series_ops: &dyn SeriesOps,
+    subscription_id: u64,
+    series_id: u64,
+    seen: Option<&Watermark>,
+    limit: Option<usize>,
+) -> Result<ImportPlan, FicflowError> {
+    let series = sync_series(fetcher, series_ops, series_id)?;
+    subscription_ops.set_subscription_title(subscription_id, &series.title)?;
+    let parts: Vec<u64> = series.works.iter().map(|work| work.work_id).collect();
+    let candidates: Vec<u64> = parts
+        .iter()
+        .copied()
+        .filter(|id| seen.is_none_or(|watermark| !watermark.ids.contains(id)))
+        .collect();
+    let mut new_ids = Vec::new();
+    for id in &candidates {
+        if !is_in_library(fanfiction_ops, *id)? && !fanfiction_ops.was_deleted(*id)? {
+            new_ids.push(*id);
+        }
+    }
+    let watermark = Watermark {
+        day: today(),
+        ids: parts,
+    };
+    if limit.is_some_and(|limit| new_ids.len() > limit) {
+        if seen.is_none() {
+            subscription_ops.set_subscription_watermark(subscription_id, &watermark)?;
+        }
+        return Ok(ImportPlan::TooMany {
+            count: Some(new_ids.len()),
+        });
+    }
+    subscription_ops.set_subscription_watermark(subscription_id, &watermark)?;
     let already = candidates.len() - new_ids.len();
     Ok(ImportPlan::Add { new_ids, already })
 }
