@@ -37,6 +37,7 @@ pub enum ImportSource {
     Ids(Vec<u64>),
     List(Ao3List),
     Sync(Ao3List),
+    Subscription { id: u64, label: String, first: bool },
 }
 
 impl ImportSource {
@@ -44,6 +45,7 @@ impl ImportSource {
         match self {
             ImportSource::Ids(ids) => format!("{} fic IDs", ids.len()),
             ImportSource::List(list) | ImportSource::Sync(list) => list.label.clone(),
+            ImportSource::Subscription { label, .. } => label.clone(),
         }
     }
 }

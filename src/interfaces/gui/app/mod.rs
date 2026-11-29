@@ -47,7 +47,7 @@ use crate::infrastructure::persistence::epub_folder::EpubFolder;
 
 use super::ao3_account::Ao3Account;
 use super::chrome::FrameChrome;
-use super::desktop_notifications::{DesktopNotifier, SystemNotifier, new_chapters_notification};
+use super::desktop_notifications::{DesktopNotifier, SystemNotifier, inbox_notification};
 use super::library_cache::LibraryCache;
 use super::selection::{RowKey, Selection};
 use super::selection_controller::SelectionController;
@@ -459,12 +459,12 @@ impl FicflowApp {
         self.save_config();
     }
 
-    fn notify_new_chapters(&self, ctx: &egui::Context, messages: &[InboxMessage]) {
+    fn notify_inbox(&self, ctx: &egui::Context, messages: &[InboxMessage]) {
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
         if !self.config.desktop_notifications || focused {
             return;
         }
-        let Some(notification) = new_chapters_notification(messages) else {
+        let Some(notification) = inbox_notification(messages) else {
             return;
         };
         let requested = Arc::clone(&self.inbox_requested);

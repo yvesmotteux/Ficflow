@@ -467,6 +467,14 @@ impl FicflowApp {
                     MessageContent::NewChapters { title, .. } => self
                         .toasts
                         .info(format!("New chapter for \u{201C}{}\u{201D}", title)),
+                    MessageContent::NewFromSubscription {
+                        title,
+                        subscription,
+                        ..
+                    } => self.toasts.info(format!(
+                        "New work \u{201C}{}\u{201D} from {}",
+                        title, subscription
+                    )),
                     MessageContent::RemovedFromAo3 { title, .. } => self.toasts.warning(format!(
                         "\u{201C}{}\u{201D} seems to have been removed from AO3",
                         title
@@ -474,7 +482,7 @@ impl FicflowApp {
                 };
             }
             self.cache.reload_inbox(&self.connection);
-            self.notify_new_chapters(ctx, &new_messages);
+            self.notify_inbox(ctx, &new_messages);
         }
         for found in self.task_executor.take_finished_manual_checks() {
             match found {

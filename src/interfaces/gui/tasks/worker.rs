@@ -11,6 +11,7 @@ use chrono::Utc;
 use crate::application::add_fic::add_fanfiction;
 use crate::application::background_refresh::{BackgroundRefresher, FailureReport, RefreshSchedule};
 use crate::application::backup_epub::backup_epub;
+use crate::application::check_subscription::{announce_from_subscription, plan_subscription_check};
 use crate::application::check_updates::check_fic_updates;
 use crate::application::import_fics::{ImportFrom, ImportPlan, plan_import};
 use crate::application::list_fics::list_fics;
@@ -48,6 +49,7 @@ struct QueuedAdd {
 
 struct ImportProgress {
     label: String,
+    announce: bool,
     total: usize,
     already: usize,
     added: usize,
@@ -143,18 +145,25 @@ pub fn run(
                         ImportSource::List(list) | ImportSource::Sync(list) => {
                             ImportFrom::List(&list.path)
                         }
+                        ImportSource::Subscription { id, first, .. } => {
+                            return plan_subscription_check(
+                                &fetcher, &repo, &repo, *id, *first, limit,
+                            );
+                        }
                     };
                     plan_import(&fetcher, &repo, from, limit)
                 }))
                 .unwrap_or_else(|payload| Err(panic_to_error(payload)));
                 let label = source.label();
+                let background = matches!(
+                    source,
+                    ImportSource::Sync(_) | ImportSource::Subscription { first: false, .. }
+                );
                 match outcome {
                     Ok(ImportPlan::TooMany { count }) => {
                         ask_confirmation(&shared, task_id, &label, count)
                     }
-                    Ok(ImportPlan::Add { new_ids, .. })
-                        if new_ids.is_empty() && matches!(source, ImportSource::Sync(_)) =>
-                    {
+                    Ok(ImportPlan::Add { new_ids, .. }) if new_ids.is_empty() && background => {
                         lock(&shared.tasks).retain(|t| t.id != task_id);
                     }
                     Err(FicflowError::EmptyList) if matches!(source, ImportSource::Sync(_)) => {
@@ -163,6 +172,10 @@ pub fn run(
                     Ok(ImportPlan::Add { new_ids, already }) => {
                         if task_is_running(&shared, task_id) {
                             let progress = ImportProgress {
+                                announce: matches!(
+                                    source,
+                                    ImportSource::Subscription { first: false, .. }
+                                ),
                                 label,
                                 total: new_ids.len(),
                                 already,
@@ -262,12 +275,18 @@ fn run_queued_add(
     if added {
         shared.library_changed.store(true, Ordering::Relaxed);
     }
-    if let Some(fic) = fic {
-        backup_if_enabled(fetcher, epubs, shared, &fic);
-    }
     let Some(progress) = imports.get_mut(&add.import) else {
+        if let Some(fic) = fic {
+            backup_if_enabled(fetcher, epubs, shared, &fic);
+        }
         return;
     };
+    if let Some(fic) = fic {
+        backup_if_enabled(fetcher, epubs, shared, &fic);
+        if progress.announce {
+            announce_new_work(repo, shared, &fic, &progress.label);
+        }
+    }
     if added {
         progress.added += 1;
     } else {
@@ -276,6 +295,18 @@ fn run_queued_add(
     publish_progress(shared, add.import, progress);
     if progress.added + progress.failed == progress.total {
         imports.remove(&add.import);
+    }
+}
+
+fn announce_new_work(
+    repo: &SqliteRepository<'_>,
+    shared: &WorkerShared,
+    fic: &Fanfiction,
+    subscription: &str,
+) {
+    match announce_from_subscription(repo, fic, subscription) {
+        Ok(message) => lock(&shared.new_messages).push(message),
+        Err(err) => log::warn!("couldn't post the new work message: {err}"),
     }
 }
 

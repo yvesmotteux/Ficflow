@@ -1,7 +1,8 @@
 use chrono::{DateTime, Utc};
 
 use super::import_fics::{ImportPlan, is_in_library};
-use crate::domain::fanfiction::{FanfictionFetcher, FanfictionOps, WorkList};
+use crate::domain::fanfiction::{Fanfiction, FanfictionFetcher, FanfictionOps, WorkList};
+use crate::domain::inbox::{InboxMessage, InboxOps, MessageContent};
 use crate::domain::subscription::{SubscriptionOps, Watermark};
 use crate::error::FicflowError;
 
@@ -10,6 +11,20 @@ pub fn mark_subscription_checked(
     subscription_id: u64,
 ) -> Result<(), FicflowError> {
     subscription_ops.mark_subscription_checked(subscription_id, Utc::now())
+}
+
+pub fn announce_from_subscription(
+    inbox_ops: &dyn InboxOps,
+    fic: &Fanfiction,
+    subscription: &str,
+) -> Result<InboxMessage, FicflowError> {
+    inbox_ops.post_message(&MessageContent::NewFromSubscription {
+        fic_id: fic.id,
+        title: fic.title.clone(),
+        authors: fic.authors.clone(),
+        fandoms: fic.fandoms.clone(),
+        subscription: subscription.to_string(),
+    })
 }
 
 pub fn plan_subscription_check(

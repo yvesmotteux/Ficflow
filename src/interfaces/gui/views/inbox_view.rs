@@ -102,6 +102,17 @@ fn message_row(
             let url = ao3_work_url(*fic_id, *first_new_chapter_id);
             (fic_id, title, authors, fandoms, summary, Some(url))
         }
+        MessageContent::NewFromSubscription {
+            fic_id,
+            title,
+            authors,
+            fandoms,
+            subscription,
+        } => {
+            let url = ao3_work_url(*fic_id, None);
+            let summary = format!("New work from your subscription: {subscription}");
+            (fic_id, title, authors, fandoms, summary, Some(url))
+        }
         MessageContent::RemovedFromAo3 {
             fic_id,
             title,
