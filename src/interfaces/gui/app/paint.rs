@@ -230,13 +230,16 @@ impl FicflowApp {
             .resizable(true)
             .show(host, |ui| {
                 outcome = match focus {
-                    SeriesFocus::Series => series_panel::draw_series(ui, &series, &missing),
+                    SeriesFocus::Series => {
+                        series_panel::draw_series(ui, &series, &missing, &self.cache.subscriptions)
+                    }
                     SeriesFocus::Missing(work_id) => series
                         .works
                         .iter()
                         .find(|w| w.work_id == work_id)
-                        .and_then(|work| series_panel::draw_missing(ui, &series, work))
-                        .map_or(SeriesOutcome::None, |id| SeriesOutcome::Add(vec![id])),
+                        .map_or(SeriesOutcome::None, |work| {
+                            series_panel::draw_missing(ui, &series, work, &self.cache.subscriptions)
+                        }),
                     SeriesFocus::Hidden(part) => {
                         series_panel::draw_hidden(ui, &series, part, logged_in)
                     }
@@ -246,6 +249,7 @@ impl FicflowApp {
             SeriesOutcome::None => {}
             SeriesOutcome::Refresh => self.refresh_series(series.id),
             SeriesOutcome::Add(ids) => self.add_series_parts(ids),
+            SeriesOutcome::Subscribe(target) => self.subscribe_to(target),
         }
     }
 

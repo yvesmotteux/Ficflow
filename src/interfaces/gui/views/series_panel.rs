@@ -2,8 +2,10 @@ use chrono::Utc;
 use egui::{Align, Layout, RichText, ScrollArea, Ui};
 
 use crate::domain::series::{Series, SeriesWork};
+use crate::domain::subscription::{Subscription, SubscriptionTarget};
 
 use super::super::format::{ao3_work_url, relative_time};
+use super::super::widgets::subscribe_bell::author_bell;
 use super::details_panel::ao3_row;
 use crate::interfaces::utils::formatter::format_thousands;
 
@@ -11,11 +13,22 @@ pub enum SeriesOutcome {
     None,
     Refresh,
     Add(Vec<u64>),
+    Subscribe(SubscriptionTarget),
 }
 
-pub fn draw_series(ui: &mut Ui, series: &Series, missing: &[u64]) -> SeriesOutcome {
-    let mut outcome = SeriesOutcome::None;
-    header(ui, &series.title, &series.authors, &series_url(series.id));
+pub fn draw_series(
+    ui: &mut Ui,
+    series: &Series,
+    missing: &[u64],
+    subscriptions: &[Subscription],
+) -> SeriesOutcome {
+    let mut outcome = header(
+        ui,
+        &series.title,
+        &series.authors,
+        &series_url(series.id),
+        subscriptions,
+    );
     ScrollArea::vertical()
         .auto_shrink([false; 2])
         .show(ui, |ui| {
@@ -89,13 +102,18 @@ pub fn draw_series(ui: &mut Ui, series: &Series, missing: &[u64]) -> SeriesOutco
     outcome
 }
 
-pub fn draw_missing(ui: &mut Ui, series: &Series, work: &SeriesWork) -> Option<u64> {
-    let mut add = None;
-    header(
+pub fn draw_missing(
+    ui: &mut Ui,
+    series: &Series,
+    work: &SeriesWork,
+    subscriptions: &[Subscription],
+) -> SeriesOutcome {
+    let mut outcome = header(
         ui,
         &work.title,
         &work.authors,
         &ao3_work_url(work.work_id, None),
+        subscriptions,
     );
     ui.add_space(6.0);
     ao3_row(ui, "Series", |ui| {
@@ -104,15 +122,20 @@ pub fn draw_missing(ui: &mut Ui, series: &Series, work: &SeriesWork) -> Option<u
     ao3_row(ui, "", |ui| {
         ui.label(RichText::new("This part isn't in your library yet.").weak());
         if ui.button("Add to library").clicked() {
-            add = Some(work.work_id);
+            outcome = SeriesOutcome::Add(vec![work.work_id]);
         }
     });
-    add
+    outcome
 }
 
 pub fn draw_hidden(ui: &mut Ui, series: &Series, part: u32, logged_in: bool) -> SeriesOutcome {
-    let mut outcome = SeriesOutcome::None;
-    header(ui, &format!("Part {part}"), &[], &series_url(series.id));
+    let mut outcome = header(
+        ui,
+        &format!("Part {part}"),
+        &[],
+        &series_url(series.id),
+        &[],
+    );
     ui.add_space(6.0);
     ao3_row(ui, "Series", |ui| {
         ui.label(format!("Part {part} of {}", series.title));
@@ -134,16 +157,36 @@ pub fn draw_hidden(ui: &mut Ui, series: &Series, part: u32, logged_in: bool) -> 
     outcome
 }
 
-fn header(ui: &mut Ui, title: &str, authors: &[String], url: &str) {
+fn header(
+    ui: &mut Ui,
+    title: &str,
+    authors: &[String],
+    url: &str,
+    subscriptions: &[Subscription],
+) -> SeriesOutcome {
+    let mut outcome = SeriesOutcome::None;
     ui.add_space(8.0);
     ui.label(RichText::new(title).heading().strong());
     ui.add_space(2.0);
     if !authors.is_empty() {
-        ui.label(RichText::new(format!("by {}", authors.join(", "))).weak());
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(RichText::new("by").weak());
+            for (i, author) in authors.iter().enumerate() {
+                if i > 0 {
+                    ui.label(RichText::new(",").weak());
+                }
+                ui.label(RichText::new(author).weak());
+                if let Some(target) = author_bell(ui, author, subscriptions) {
+                    outcome = SeriesOutcome::Subscribe(target);
+                }
+            }
+        });
     }
     ui.add_space(4.0);
     ui.hyperlink_to(RichText::new(url).small(), url);
     ui.separator();
+    outcome
 }
 
 fn series_url(series_id: u64) -> String {

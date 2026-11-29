@@ -20,6 +20,7 @@ use super::super::format::{ao3_work_url, format_status, relative_time};
 use super::super::theme;
 use super::super::widgets::shelves_dropdown::{self, DropdownOutcome};
 use super::super::widgets::star_rating;
+use super::super::widgets::subscribe_bell::author_bell;
 use super::modals::shelf_modals::ClauseFieldKind;
 use crate::interfaces::utils::formatter::format_thousands;
 use crate::interfaces::utils::url_parser::author_subscription;
@@ -208,18 +209,8 @@ fn draw_header(
                     format!("https://archiveofourown.org/users/{}/works", author),
                 );
             }
-            if let Some(target) = target {
-                let bell = ui.add_enabled(!subscribed, egui::Button::new("\u{1F514}").small());
-                let bell = if subscribed {
-                    bell.on_disabled_hover_text(format!("Subscribed to {author}"))
-                } else {
-                    bell.on_hover_text(format!(
-                        "Subscribe to {author}: their new works will be added"
-                    ))
-                };
-                if bell.clicked() {
-                    outcome = Outcome::Subscribe(target);
-                }
+            if let Some(target) = author_bell(ui, author, subscriptions) {
+                outcome = Outcome::Subscribe(target);
             }
         }
     });
