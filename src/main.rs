@@ -7,6 +7,7 @@ use ficflow::error::FicflowError;
 use ficflow::infrastructure::config::Config;
 use ficflow::infrastructure::external::ao3::fetcher::{ao3_urls_from_env, session_site_from_env};
 use ficflow::infrastructure::external::ao3::session::KeychainSessionStore;
+use ficflow::infrastructure::login_start::BACKGROUND_FLAG;
 use ficflow::infrastructure::persistence::epub_folder::EpubFolder;
 use ficflow::infrastructure::{Ao3Fetcher, SqliteRepository, open_configured_db};
 use ficflow::interfaces::cli::{self, command::CliCommand};
@@ -21,7 +22,9 @@ fn main() -> ExitCode {
         // GUI builds its own connection / fetcher / worker thread
         // inside `FicflowApp::with_config(_, FicflowConfig::default())`,
         // so we don't pre-construct anything here.
-        ficflow::interfaces::gui::run_gui()
+        ficflow::interfaces::gui::run_gui(false)
+    } else if started_at_login() {
+        ficflow::interfaces::gui::run_gui(true)
     } else {
         match cli::command::parse_cli_commands() {
             CliCommand::Config(command) => cli::config::run(command),
@@ -51,4 +54,9 @@ fn run_cli(command: CliCommand) -> Result<ExitCode, FicflowError> {
 /// just typed `ficflow` and wants the GUI. Any subcommand routes to the CLI.
 fn bare_invocation() -> bool {
     std::env::args().len() <= 1
+}
+
+fn started_at_login() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    args == [BACKGROUND_FLAG]
 }

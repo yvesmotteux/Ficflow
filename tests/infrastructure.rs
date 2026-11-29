@@ -13,6 +13,8 @@ mod db;
 mod inbox;
 #[path = "infrastructure/library_location.rs"]
 mod library_location;
+#[path = "infrastructure/login_start.rs"]
+mod login_start;
 #[path = "infrastructure/series.rs"]
 mod series;
 #[path = "infrastructure/shelf.rs"]

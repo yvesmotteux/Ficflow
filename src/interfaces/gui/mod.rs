@@ -39,9 +39,9 @@ pub use view::View;
 
 const BACKGROUND_TICK: Duration = Duration::from_secs(30);
 
-pub fn run_gui() -> ExitCode {
+pub fn run_gui(start_without_window: bool) -> ExitCode {
     let listener = match AppConfig::load().shared.resolved_db_path() {
-        Ok(library) => match single_instance::claim(&library, true) {
+        Ok(library) => match single_instance::claim(&library, !start_without_window) {
             Instance::AlreadyRunning => return ExitCode::SUCCESS,
             Instance::First(listener) => listener,
         },
@@ -57,23 +57,27 @@ pub fn run_gui() -> ExitCode {
     if let Some(listener) = listener {
         single_instance::forward_launches(listener, app.borrow().control());
     }
-    let code = run_until_quit(&app);
+    let open_window_first = !app.borrow().starts_without_window(start_without_window);
+    let code = run_until_quit(&app, open_window_first);
     app.borrow().before_exit();
     code
 }
 
-fn run_until_quit(app: &Rc<RefCell<FicflowApp>>) -> ExitCode {
+fn run_until_quit(app: &Rc<RefCell<FicflowApp>>, mut open_window_first: bool) -> ExitCode {
     loop {
-        let result = open_window(app);
-        app.borrow_mut().detach_window();
-        if let Err(err) = result {
-            log::error!("GUI failed to start: {}", err);
-            return ExitCode::FAILURE;
+        if open_window_first {
+            let result = open_window(app);
+            app.borrow_mut().detach_window();
+            if let Err(err) = result {
+                log::error!("GUI failed to start: {}", err);
+                return ExitCode::FAILURE;
+            }
+            if !app.borrow().keeps_running_in_background() {
+                return ExitCode::SUCCESS;
+            }
+            app.borrow_mut().went_to_background();
         }
-        if !app.borrow().keeps_running_in_background() {
-            return ExitCode::SUCCESS;
-        }
-        app.borrow_mut().went_to_background();
+        open_window_first = true;
         loop {
             match app.borrow_mut().wait_without_window(BACKGROUND_TICK) {
                 Wake::Stay => {}

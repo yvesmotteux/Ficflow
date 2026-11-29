@@ -8,7 +8,7 @@ mod tests {
     use ficflow::interfaces::gui::{Control, DesktopNotification, View, Wake};
 
     use crate::common::fixtures;
-    use crate::harness::GuiHarness;
+    use crate::harness::{GuiHarness, TEST_PROGRAM};
 
     fn has_command(out: &egui::FullOutput, wanted: fn(&egui::ViewportCommand) -> bool) -> bool {
         out.viewport_output
@@ -196,5 +196,75 @@ mod tests {
             egui::ViewportCommand::Close
         )));
         assert!(!h.app.keeps_running_in_background());
+    }
+
+    #[test]
+    fn starting_at_login_needs_ficflow_to_keep_running_in_the_background() {
+        let mut h = GuiHarness::new(vec!["http://127.0.0.1:1".into()]);
+        h.step();
+
+        h.app.set_start_at_login(true);
+
+        assert!(!h.app.starts_at_login());
+        assert!(!h.login_entry().exists());
+    }
+
+    #[test]
+    fn starting_at_login_starts_ficflow_without_its_window() {
+        let mut h = GuiHarness::new(vec!["http://127.0.0.1:1".into()]);
+        h.app.set_run_in_background(true);
+        h.step();
+
+        h.app.set_start_at_login(true);
+
+        assert!(h.app.starts_at_login());
+        let entry = std::fs::read_to_string(h.login_entry()).unwrap();
+        assert!(entry.contains(&format!("Exec=\"{TEST_PROGRAM}\" --background\n")));
+        assert!(h.app.starts_without_window(true));
+        assert!(!h.app.starts_without_window(false));
+    }
+
+    #[test]
+    fn turning_start_at_login_off_removes_it() {
+        let mut h = GuiHarness::new(vec!["http://127.0.0.1:1".into()]);
+        h.app.set_run_in_background(true);
+        h.app.set_start_at_login(true);
+
+        h.app.set_start_at_login(false);
+
+        assert!(!h.app.starts_at_login());
+        assert!(!h.login_entry().exists());
+    }
+
+    #[test]
+    fn no_longer_keeping_ficflow_in_the_background_stops_it_starting_at_login() {
+        let mut h = GuiHarness::new(vec!["http://127.0.0.1:1".into()]);
+        h.app.set_run_in_background(true);
+        h.app.set_start_at_login(true);
+
+        h.app.set_run_in_background(false);
+
+        assert!(!h.app.starts_at_login());
+        assert!(!h.login_entry().exists());
+        assert!(!h.app.starts_without_window(true));
+    }
+
+    #[test]
+    fn start_at_login_follows_ficflow_when_it_moves() {
+        let mut h = GuiHarness::new(vec!["http://127.0.0.1:1".into()]);
+        h.app.set_run_in_background(true);
+        h.app.set_start_at_login(true);
+        std::fs::write(
+            h.login_entry(),
+            "[Desktop Entry]\nExec=\"/old/place/ficflow\" --background\n",
+        )
+        .unwrap();
+
+        h.restart(vec!["http://127.0.0.1:1".into()]);
+
+        assert!(h.app.starts_at_login());
+        let entry = std::fs::read_to_string(h.login_entry()).unwrap();
+        assert!(entry.contains(TEST_PROGRAM));
+        assert!(!entry.contains("/old/place"));
     }
 }

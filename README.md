@@ -80,7 +80,6 @@ cargo build --release
 ## Features (Planned, the order is approximate)
 
 - [x] opt-in option to back up the epub files of all fanfictions added to the database (done, but still needs testing once AO3 re-enables EPUB downloads; they are temporarily replaced by HTML)
-- [ ] Setting to make it start in the background on computer start-up, and stay on background when closing (opt-in, different settings or same? SHould add a proper, cleaner "quit" option if so)
 - [ ] column management per tab (include per shelf or not?)
 - [ ] Create a mobile phone app
 

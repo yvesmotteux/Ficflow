@@ -28,7 +28,14 @@ pub struct SettingsOutcome {
     pub import_subscriptions: Option<String>,
     pub marked_for_later_toggled: Option<bool>,
     pub run_in_background_toggled: Option<bool>,
+    pub start_at_login_toggled: Option<bool>,
     pub open_epub_folder: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct UpdatesState<'a> {
+    pub checks: &'a BackgroundStatus,
+    pub starts_at_login: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -51,7 +58,7 @@ pub fn draw(
     paths: SettingsPaths<'_>,
     newer_release: Option<&Release>,
     account: &mut Ao3Account,
-    background: &BackgroundStatus,
+    updates: UpdatesState<'_>,
 ) -> SettingsOutcome {
     let mut outcome = SettingsOutcome {
         config_changed: false,
@@ -60,6 +67,7 @@ pub fn draw(
         import_subscriptions: None,
         marked_for_later_toggled: None,
         run_in_background_toggled: None,
+        start_at_login_toggled: None,
         open_epub_folder: false,
     };
     ui.horizontal(|ui| {
@@ -85,7 +93,7 @@ pub fn draw(
                     paths,
                     newer_release,
                     account,
-                    background,
+                    updates,
                 ),
                 SettingsTab::Display => outcome.config_changed |= draw_display(ui, config),
             }
@@ -100,7 +108,7 @@ fn draw_general(
     paths: SettingsPaths<'_>,
     newer_release: Option<&Release>,
     account: &mut Ao3Account,
-    background: &BackgroundStatus,
+    updates: UpdatesState<'_>,
 ) {
     ui.label(RichText::new("Application").strong());
     ui.horizontal(|ui| {
@@ -169,8 +177,25 @@ fn draw_general(
             .weak()
             .italics(),
         );
+        if let Some(mut start_at_login) = updates.starts_at_login {
+            let changed = ui
+                .add_enabled(
+                    config.run_in_background,
+                    egui::Checkbox::new(&mut start_at_login, "Start Ficflow when I log in"),
+                )
+                .changed();
+            if changed {
+                outcome.start_at_login_toggled = Some(start_at_login);
+            }
+            ui.label(
+                RichText::new("Ficflow starts in the background, with only its tray icon showing.")
+                    .weak()
+                    .italics(),
+            );
+        }
     }
     ui.horizontal(|ui| {
+        let background = updates.checks;
         let checking = background.remaining > 0;
         if ui
             .add_enabled(!checking, egui::Button::new("Check for updates now"))

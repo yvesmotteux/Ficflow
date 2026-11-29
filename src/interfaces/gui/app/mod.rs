@@ -45,6 +45,7 @@ use crate::infrastructure::external::ao3::ao3_client::DEFAULT_MIN_REQUEST_GAP;
 use crate::infrastructure::external::ao3::fetcher::{ao3_urls_from_env, session_site_from_env};
 use crate::infrastructure::external::ao3::session::{KeychainSessionStore, SessionStore};
 use crate::infrastructure::external::github::{LATEST_RELEASE_URL, Release};
+use crate::infrastructure::login_start::LoginStart;
 use crate::infrastructure::persistence::database::connection::{
     move_library_into, open_configured_db, restore_backup,
 };
@@ -123,6 +124,8 @@ pub struct FicflowApp {
     system_tray: bool,
     #[cfg(any(target_os = "linux", windows))]
     tray: Option<super::tray::Tray>,
+    login_start: Option<LoginStart>,
+    starts_at_login: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -164,6 +167,7 @@ pub struct FicflowConfig {
     pub notifier: Arc<dyn DesktopNotifier>,
     pub request_gap: Duration,
     pub system_tray: bool,
+    pub login_start: Option<LoginStart>,
 }
 
 impl Default for FicflowConfig {
@@ -180,6 +184,11 @@ impl Default for FicflowConfig {
             notifier: Arc::new(SystemNotifier),
             request_gap: DEFAULT_MIN_REQUEST_GAP,
             system_tray: true,
+            login_start: if background::SUPPORTED {
+                LoginStart::for_this_user()
+            } else {
+                None
+            },
         }
     }
 }
@@ -261,8 +270,11 @@ impl FicflowApp {
             system_tray: config.system_tray,
             #[cfg(any(target_os = "linux", windows))]
             tray: None,
+            login_start: config.login_start,
+            starts_at_login: false,
         };
         app.update_tray();
+        app.refresh_login_start();
         // Restoring straight into a shelf view skips the sidebar's
         // prev/post diff (see `paint_sidebar`) that normally populates
         // `shelf_members` on a view change, so do it explicitly here.
@@ -306,7 +318,51 @@ impl FicflowApp {
     pub fn set_run_in_background(&mut self, enabled: bool) {
         self.config.run_in_background = enabled;
         self.update_tray();
+        if !enabled {
+            self.set_start_at_login(false);
+        }
         self.save_config();
+    }
+
+    pub fn starts_at_login(&self) -> bool {
+        self.starts_at_login
+    }
+
+    pub fn can_start_at_login(&self) -> bool {
+        self.login_start.is_some()
+    }
+
+    pub fn set_start_at_login(&mut self, enabled: bool) {
+        let Some(login_start) = &self.login_start else {
+            return;
+        };
+        let enabled = enabled && self.config.run_in_background;
+        let result = if enabled {
+            login_start.enable()
+        } else {
+            login_start.disable()
+        };
+        match result {
+            Ok(()) => self.starts_at_login = enabled,
+            Err(err) => {
+                self.toasts
+                    .error(format!("Couldn't change the start at login: {err}"));
+            }
+        }
+    }
+
+    fn refresh_login_start(&mut self) {
+        let enabled = self
+            .login_start
+            .as_ref()
+            .is_some_and(LoginStart::is_enabled);
+        if enabled {
+            self.set_start_at_login(true);
+        }
+    }
+
+    pub fn starts_without_window(&self, requested: bool) -> bool {
+        requested && self.keeps_running_in_background()
     }
 
     #[cfg(any(target_os = "linux", windows))]
