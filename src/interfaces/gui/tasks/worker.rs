@@ -147,14 +147,23 @@ pub fn run(
                         }
                         ImportSource::Subscription { id, first, .. } => {
                             return plan_subscription_check(
-                                &fetcher, &repo, &repo, *id, *first, limit,
+                                &fetcher, &repo, &repo, &repo, *id, *first, limit,
                             );
                         }
                     };
                     plan_import(&fetcher, &repo, from, limit)
                 }))
                 .unwrap_or_else(|payload| Err(panic_to_error(payload)));
-                let label = source.label();
+                let label = match &source {
+                    ImportSource::Subscription { id, .. } => list_subscriptions(&repo)
+                        .ok()
+                        .and_then(|all| all.into_iter().find(|s| s.id == *id))
+                        .map_or_else(|| source.label(), |s| s.label()),
+                    _ => source.label(),
+                };
+                if matches!(source, ImportSource::Subscription { .. }) && outcome.is_ok() {
+                    shared.library_changed.store(true, Ordering::Relaxed);
+                }
                 let background = matches!(
                     source,
                     ImportSource::Sync(_) | ImportSource::Subscription { first: false, .. }

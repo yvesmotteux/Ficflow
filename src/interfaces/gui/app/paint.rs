@@ -512,6 +512,7 @@ impl FicflowApp {
         }
         if self.task_executor.take_library_changed() {
             self.cache.reload_fics(&self.connection);
+            self.cache.reload_subscriptions(&self.connection);
             self.refresh_shelf_members();
         }
         let refreshes = self.task_executor.take_refreshes();
