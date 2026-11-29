@@ -14,6 +14,7 @@ pub enum View {
     ByStatus(ReadingStatus),
     Shelf(u64),
     Inbox,
+    Subscriptions,
     Tasks,
     Settings,
 }
@@ -32,6 +33,7 @@ impl View {
                 .map(|s| s.name.to_uppercase())
                 .unwrap_or_else(|| "SHELF".to_string()),
             View::Inbox => "INBOX".to_string(),
+            View::Subscriptions => "SUBSCRIPTIONS".to_string(),
             View::Tasks => "TASKS".to_string(),
             View::Settings => "SETTINGS".to_string(),
         }
@@ -45,7 +47,7 @@ impl View {
             View::AllFics => true,
             View::ByStatus(status) => fic.reading_status == *status,
             View::Shelf(_) => shelf_members.contains(&fic.id),
-            View::Inbox | View::Tasks | View::Settings => false,
+            View::Inbox | View::Subscriptions | View::Tasks | View::Settings => false,
         }
     }
 
@@ -61,7 +63,7 @@ impl View {
             View::AllFics => Some(PersistedView::AllFics),
             View::ByStatus(status) => Some(PersistedView::ByStatus(*status)),
             View::Shelf(id) => Some(PersistedView::Shelf(*id)),
-            View::Inbox | View::Tasks | View::Settings => None,
+            View::Inbox | View::Subscriptions | View::Tasks | View::Settings => None,
         }
     }
 

@@ -115,8 +115,9 @@ fn show(notification: Notification, _on_click: ClickHandler) {
     }
 }
 
-pub fn new_chapters_notification(messages: &[InboxMessage]) -> Option<DesktopNotification> {
-    let fics: Vec<(&str, &[String], u32)> = messages
+pub fn inbox_notification(messages: &[InboxMessage]) -> Option<DesktopNotification> {
+    let mut chapters = 0;
+    let items: Vec<(&str, String, String)> = messages
         .iter()
         .filter_map(|message| match &message.content {
             MessageContent::NewChapters {
@@ -125,23 +126,38 @@ pub fn new_chapters_notification(messages: &[InboxMessage]) -> Option<DesktopNot
                 previous_count,
                 new_count,
                 ..
+            } => {
+                chapters += 1;
+                let added = new_count.saturating_sub(*previous_count);
+                let summary = if added == 1 {
+                    format!("New chapter of {title}")
+                } else {
+                    format!("{added} new chapters of {title}")
+                };
+                Some((
+                    title.as_str(),
+                    summary,
+                    format!("by {}", authors.join(", ")),
+                ))
+            }
+            MessageContent::NewFromSubscription {
+                title,
+                authors,
+                subscription,
+                ..
             } => Some((
                 title.as_str(),
-                authors.as_slice(),
-                new_count.saturating_sub(*previous_count),
+                format!("New work: {title}"),
+                format!("by {}, from {subscription}", authors.join(", ")),
             )),
             MessageContent::RemovedFromAo3 { .. } => None,
         })
         .collect();
-    match fics.as_slice() {
+    match items.as_slice() {
         [] => None,
-        [(title, authors, added)] => Some(DesktopNotification {
-            summary: if *added == 1 {
-                format!("New chapter of {title}")
-            } else {
-                format!("{added} new chapters of {title}")
-            },
-            body: format!("by {}", authors.join(", ")),
+        [(_, summary, body)] => Some(DesktopNotification {
+            summary: summary.clone(),
+            body: body.clone(),
         }),
         many => {
             let mut titles: Vec<&str> = many
@@ -152,8 +168,13 @@ pub fn new_chapters_notification(messages: &[InboxMessage]) -> Option<DesktopNot
             if many.len() > MAX_LISTED_TITLES {
                 titles.push("…");
             }
+            let summary = match chapters {
+                0 => format!("{} new works", many.len()),
+                n if n == many.len() => format!("New chapters for {n} fics"),
+                _ => format!("Updates for {} fics", many.len()),
+            };
             Some(DesktopNotification {
-                summary: format!("New chapters for {} fics", many.len()),
+                summary,
                 body: titles.join("\n"),
             })
         }

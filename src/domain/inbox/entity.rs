@@ -19,13 +19,21 @@ pub enum MessageContent {
         authors: Vec<String>,
         fandoms: Vec<String>,
     },
+    NewFromSubscription {
+        fic_id: u64,
+        title: String,
+        authors: Vec<String>,
+        fandoms: Vec<String>,
+        subscription: String,
+    },
 }
 
 impl MessageContent {
     pub fn fic_id(&self) -> Option<u64> {
         match self {
             MessageContent::NewChapters { fic_id, .. }
-            | MessageContent::RemovedFromAo3 { fic_id, .. } => Some(*fic_id),
+            | MessageContent::RemovedFromAo3 { fic_id, .. }
+            | MessageContent::NewFromSubscription { fic_id, .. } => Some(*fic_id),
         }
     }
 }

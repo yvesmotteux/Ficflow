@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +11,11 @@ use crate::error::FicflowError;
 pub trait FanfictionFetcher {
     fn fetch_fanfiction(&self, fic_id: u64) -> Result<Fanfiction, FicflowError>;
     fn fetch_work_ids(&self, list_path: &str, limit: usize) -> Result<WorkList, FicflowError>;
+    fn fetch_work_ids_since(
+        &self,
+        list_path: &str,
+        since: DateTime<Utc>,
+    ) -> Result<WorkList, FicflowError>;
     fn fetch_series(&self, series_id: u64) -> Result<Series, FicflowError>;
     fn download_epub(&self, path: &str) -> Result<Vec<u8>, FicflowError>;
 }
@@ -17,6 +24,7 @@ pub trait FanfictionFetcher {
 pub struct WorkList {
     pub ids: Vec<u64>,
     pub total: Option<usize>,
+    pub updated: HashMap<u64, DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

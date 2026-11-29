@@ -15,6 +15,7 @@ use rusqlite::Connection;
 
 use super::config::{self, AppConfig, ColumnKey, SortDirection, SortPref, ThemeChoice};
 use crate::application::background_refresh::RefreshSchedule;
+use crate::application::check_subscription::mark_subscription_checked;
 use crate::application::{
     add_to_shelf::add_to_shelf,
     clear_inbox::clear_inbox,
@@ -22,11 +23,13 @@ use crate::application::{
     delete_fic,
     delete_inbox_message::delete_inbox_message,
     delete_shelf,
+    delete_subscription::delete_subscription,
     mark_inbox_read::{mark_all_read, mark_message_read},
     move_shelf,
     pin_shelf::pin_shelf,
     remove_from_shelf,
     rename_shelf::rename_shelf,
+    subscribe::subscribe,
     unpin_shelf::unpin_shelf,
     update_chapters, update_note, update_rating, update_read_count, update_status,
     upsert_auto_shelf,
@@ -34,6 +37,7 @@ use crate::application::{
 use crate::domain::fanfiction::{Fanfiction, ReadingStatus, UserRating};
 use crate::domain::inbox::{InboxMessage, MessageContent};
 use crate::domain::shelf::{AutoShelfCriteria, Shelf, ShelfKind};
+use crate::domain::subscription::{Subscription, SubscriptionTarget};
 use crate::error::FicflowError;
 use crate::infrastructure::SqliteRepository;
 use crate::infrastructure::external::ao3::ao3_client::DEFAULT_MIN_REQUEST_GAP;
@@ -47,7 +51,7 @@ use crate::infrastructure::persistence::epub_folder::EpubFolder;
 
 use super::ao3_account::Ao3Account;
 use super::chrome::FrameChrome;
-use super::desktop_notifications::{DesktopNotifier, SystemNotifier, new_chapters_notification};
+use super::desktop_notifications::{DesktopNotifier, SystemNotifier, inbox_notification};
 use super::library_cache::LibraryCache;
 use super::selection::{RowKey, Selection};
 use super::selection_controller::SelectionController;
@@ -58,14 +62,18 @@ use super::view::View;
 use super::views::details_panel::DetailsState;
 use super::views::modals::add_fic_dialog::{self, AddFicState, AddRequest};
 use super::views::modals::shelf_modals::{self, AutoShelfState, CreateState, RenameState};
+use super::views::modals::subscription_modals::{self, NewSubscriptionState};
 use super::views::modals::{bulk_modals, column_picker, inbox_modal, quit_modal, restore_modal};
 use super::views::settings_view;
 use super::views::tasks_view;
 use super::views::{
     LibraryCounts, LibraryViewState, SelectionBarState, SidebarState, TableOutcome, TaskFilter,
     TasksViewState, details_panel, inbox_view, library_rows, library_view, selection_bar, sidebar,
+    subscriptions_view,
 };
 use crate::interfaces::utils::url_parser::{marked_for_later_list, subscriptions_list};
+
+const SUBSCRIPTION_CHECK_EVERY: ChronoDuration = ChronoDuration::hours(6);
 
 pub struct FicflowApp {
     connection: Connection,
@@ -125,6 +133,8 @@ pub enum ActiveModal {
     ConfirmQuit,
     ConfirmRestore(PathBuf),
     ConfirmClearInbox,
+    NewSubscription(NewSubscriptionState),
+    DeleteSubscription(u64),
 }
 
 /// Explicit wiring so embedders and integration tests can inject a
@@ -420,6 +430,102 @@ impl FicflowApp {
         self.task_executor.snapshot()
     }
 
+    pub fn subscriptions(&self) -> &[Subscription] {
+        &self.cache.subscriptions
+    }
+
+    pub fn subscribe_to(&mut self, target: SubscriptionTarget) {
+        match subscribe(&self.repo(), &target) {
+            Ok(subscription) => {
+                self.toasts
+                    .success(format!("Subscribed to {}", subscription.label()));
+                self.cache.reload_subscriptions(&self.connection);
+                self.start_subscription_check(&subscription);
+            }
+            Err(err) => {
+                self.toasts.error(err.to_string());
+            }
+        }
+    }
+
+    pub fn is_subscribed(&self, target: &SubscriptionTarget) -> bool {
+        self.cache.subscriptions.iter().any(|s| &s.target == target)
+    }
+
+    pub fn check_subscription_now(&mut self, subscription_id: u64) {
+        self.cache.reload_subscriptions(&self.connection);
+        if let Some(subscription) = self
+            .cache
+            .subscriptions
+            .iter()
+            .find(|s| s.id == subscription_id)
+            .cloned()
+        {
+            self.start_subscription_check(&subscription);
+        }
+    }
+
+    pub fn unsubscribe(&mut self, subscription_id: u64) {
+        if let Err(err) = delete_subscription(&self.repo(), subscription_id) {
+            self.toasts.error(err.to_string());
+        }
+        self.cache.reload_subscriptions(&self.connection);
+    }
+
+    fn start_subscription_check(&mut self, subscription: &Subscription) {
+        if self.task_executor.is_checking_subscription(subscription.id) {
+            return;
+        }
+        self.task_executor
+            .enqueue_import(ImportSource::Subscription {
+                id: subscription.id,
+                label: subscription.label(),
+                first: subscription.watermark.is_none(),
+            });
+        if let Err(err) = mark_subscription_checked(&self.repo(), subscription.id) {
+            log::warn!("couldn't save the subscription check time: {err}");
+        }
+        self.cache.reload_subscriptions(&self.connection);
+    }
+
+    fn maybe_check_subscriptions(&mut self) {
+        if !self.config.background_checks {
+            return;
+        }
+        let now = Utc::now();
+        let is_due = |s: &Subscription| {
+            s.last_checked_at
+                .is_none_or(|last| now - last >= SUBSCRIPTION_CHECK_EVERY)
+        };
+        if !self.cache.subscriptions.iter().any(is_due) {
+            return;
+        }
+        self.cache.reload_subscriptions(&self.connection);
+        let due: Vec<Subscription> = self
+            .cache
+            .subscriptions
+            .iter()
+            .filter(|s| is_due(s))
+            .cloned()
+            .collect();
+        for subscription in &due {
+            self.start_subscription_check(subscription);
+        }
+    }
+
+    fn handle_subscriptions_outcome(&mut self, outcome: subscriptions_view::Outcome) {
+        match outcome {
+            subscriptions_view::Outcome::None => {}
+            subscriptions_view::Outcome::New => {
+                self.active_modal = ActiveModal::NewSubscription(NewSubscriptionState::default());
+            }
+            subscriptions_view::Outcome::CheckNow(id) => self.check_subscription_now(id),
+            subscriptions_view::Outcome::Delete(id) => {
+                self.active_modal = ActiveModal::DeleteSubscription(id);
+            }
+        }
+    }
+
     pub fn inbox_messages(&self) -> &[InboxMessage] {
         &self.cache.inbox
     }
@@ -459,12 +565,12 @@ impl FicflowApp {
         self.save_config();
     }
 
-    fn notify_new_chapters(&self, ctx: &egui::Context, messages: &[InboxMessage]) {
+    fn notify_inbox(&self, ctx: &egui::Context, messages: &[InboxMessage]) {
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
         if !self.config.desktop_notifications || focused {
             return;
         }
-        let Some(notification) = new_chapters_notification(messages) else {
+        let Some(notification) = inbox_notification(messages) else {
             return;
         };
         let requested = Arc::clone(&self.inbox_requested);
@@ -565,6 +671,10 @@ impl FicflowApp {
 
     pub fn cancel_import(&self, task_id: u64) {
         self.task_executor.cancel_import(task_id);
+    }
+
+    pub fn only_new_from_now(&self, task_id: u64) {
+        self.task_executor.only_new_from_now(task_id);
     }
 
     pub fn confirm_quit(&mut self) {
@@ -906,6 +1016,7 @@ impl FicflowApp {
                 self.active_modal = ActiveModal::AutoShelf(AutoShelfState::prefilled(field, value));
                 return;
             }
+            Outcome::Subscribe(target) => return self.subscribe_to(target),
         };
         if let Err(err) = result {
             self.toasts.error(format!("Couldn't {}: {}", action, err));

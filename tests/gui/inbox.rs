@@ -162,7 +162,7 @@ mod notification_tests {
     fn several_updated_fics_are_summed_up_in_one_notification() {
         use chrono::Utc;
         use ficflow::domain::inbox::{InboxMessage, MessageContent};
-        use ficflow::interfaces::gui::desktop_notifications::new_chapters_notification;
+        use ficflow::interfaces::gui::desktop_notifications::inbox_notification;
 
         let messages: Vec<InboxMessage> = ["One", "Two", "Three", "Four"]
             .iter()
@@ -184,16 +184,16 @@ mod notification_tests {
             .collect();
 
         assert_eq!(
-            new_chapters_notification(&messages),
+            inbox_notification(&messages),
             Some(DesktopNotification {
                 summary: "New chapters for 4 fics".to_string(),
                 body: "One\nTwo\nThree\n…".to_string(),
             })
         );
         assert_eq!(
-            new_chapters_notification(&messages[..1]).unwrap().summary,
+            inbox_notification(&messages[..1]).unwrap().summary,
             "New chapter of One"
         );
-        assert_eq!(new_chapters_notification(&[]), None);
+        assert_eq!(inbox_notification(&[]), None);
     }
 }

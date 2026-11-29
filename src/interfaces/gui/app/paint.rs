@@ -30,6 +30,7 @@ impl FicflowApp {
         self.handle_shortcuts(&ctx);
         self.ao3_account.poll();
         self.maybe_sync_marked_for_later();
+        self.maybe_check_subscriptions();
         self.open_inbox_if_requested(&ctx);
         let on_settings = matches!(self.current_view, View::Settings);
         if on_settings && !self.was_on_settings {
@@ -199,6 +200,7 @@ impl FicflowApp {
                         all_shelves: &assignable_shelves,
                         selection_shelf_ids: &self.cache.selection_shelf_ids,
                         has_epub: self.epubs.has(fic.id),
+                        subscriptions: &self.cache.subscriptions,
                     },
                 );
             });
@@ -228,13 +230,16 @@ impl FicflowApp {
             .resizable(true)
             .show(host, |ui| {
                 outcome = match focus {
-                    SeriesFocus::Series => series_panel::draw_series(ui, &series, &missing),
+                    SeriesFocus::Series => {
+                        series_panel::draw_series(ui, &series, &missing, &self.cache.subscriptions)
+                    }
                     SeriesFocus::Missing(work_id) => series
                         .works
                         .iter()
                         .find(|w| w.work_id == work_id)
-                        .and_then(|work| series_panel::draw_missing(ui, &series, work))
-                        .map_or(SeriesOutcome::None, |id| SeriesOutcome::Add(vec![id])),
+                        .map_or(SeriesOutcome::None, |work| {
+                            series_panel::draw_missing(ui, &series, work, &self.cache.subscriptions)
+                        }),
                     SeriesFocus::Hidden(part) => {
                         series_panel::draw_hidden(ui, &series, part, logged_in)
                     }
@@ -244,6 +249,7 @@ impl FicflowApp {
             SeriesOutcome::None => {}
             SeriesOutcome::Refresh => self.refresh_series(series.id),
             SeriesOutcome::Add(ids) => self.add_series_parts(ids),
+            SeriesOutcome::Subscribe(target) => self.subscribe_to(target),
         }
     }
 
@@ -293,6 +299,7 @@ impl FicflowApp {
         let mut table_outcome = TableOutcome::default();
         let mut empty_area_clicked = false;
         let mut inbox_outcome = inbox_view::Outcome::None;
+        let mut subscriptions_outcome = subscriptions_view::Outcome::None;
         let prev_selection = self.selection.current().clone();
         let view_title = self.current_view.header_title(&self.cache.shelves);
         egui::CentralPanel::default().show(host, |ui| {
@@ -327,6 +334,13 @@ impl FicflowApp {
                         |id| fics.iter().any(|f| f.id == id),
                         |id| epubs.has(id),
                     );
+                }
+                View::Subscriptions => {
+                    let executor = &self.task_executor;
+                    subscriptions_outcome =
+                        subscriptions_view::draw(ui, &self.cache.subscriptions, |id| {
+                            executor.is_checking_subscription(id)
+                        });
                 }
                 View::Tasks => tasks_view::draw(
                     ui,
@@ -396,6 +410,7 @@ impl FicflowApp {
             }
         });
         self.handle_inbox_outcome(host.ctx(), inbox_outcome);
+        self.handle_subscriptions_outcome(subscriptions_outcome);
         if empty_area_clicked && self.current_view.shows_library() {
             self.clear_selection();
         }
@@ -467,6 +482,14 @@ impl FicflowApp {
                     MessageContent::NewChapters { title, .. } => self
                         .toasts
                         .info(format!("New chapter for \u{201C}{}\u{201D}", title)),
+                    MessageContent::NewFromSubscription {
+                        title,
+                        subscription,
+                        ..
+                    } => self.toasts.info(format!(
+                        "New work \u{201C}{}\u{201D} from {}",
+                        title, subscription
+                    )),
                     MessageContent::RemovedFromAo3 { title, .. } => self.toasts.warning(format!(
                         "\u{201C}{}\u{201D} seems to have been removed from AO3",
                         title
@@ -474,7 +497,7 @@ impl FicflowApp {
                 };
             }
             self.cache.reload_inbox(&self.connection);
-            self.notify_new_chapters(ctx, &new_messages);
+            self.notify_inbox(ctx, &new_messages);
         }
         for found in self.task_executor.take_finished_manual_checks() {
             match found {

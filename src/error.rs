@@ -40,6 +40,12 @@ pub enum FicflowError {
     #[error("fanfiction with ID {fic_id} already exists in your library")]
     AlreadyExists { fic_id: u64 },
 
+    #[error("subscription with ID {subscription_id} not found")]
+    SubscriptionNotFound { subscription_id: u64 },
+
+    #[error("you're already subscribed to {label}")]
+    AlreadySubscribed { label: String },
+
     #[error("shelf with ID {shelf_id} not found")]
     ShelfNotFound { shelf_id: u64 },
 

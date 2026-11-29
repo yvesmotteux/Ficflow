@@ -173,3 +173,62 @@ mod import_input {
         }
     }
 }
+
+mod subscriptions {
+    use ficflow::domain::subscription::SubscriptionTarget;
+    use ficflow::interfaces::utils::url_parser::{author_subscription, parse_subscription};
+
+    fn user(name: &str, pseud: Option<&str>) -> Option<SubscriptionTarget> {
+        Some(SubscriptionTarget::User {
+            name: name.to_string(),
+            pseud: pseud.map(str::to_string),
+        })
+    }
+
+    #[test]
+    fn an_author_can_be_given_by_name_or_any_profile_link() {
+        for input in [
+            "KayleySayer",
+            "  KayleySayer ",
+            "https://archiveofourown.org/users/KayleySayer",
+            "https://archiveofourown.org/users/KayleySayer/profile",
+            "archiveofourown.org/users/KayleySayer/works",
+        ] {
+            assert_eq!(
+                parse_subscription(input),
+                user("KayleySayer", None),
+                "{input}"
+            );
+        }
+        assert_eq!(
+            parse_subscription("https://archiveofourown.org/users/writer/pseuds/Pen/works"),
+            user("writer", Some("Pen"))
+        );
+    }
+
+    #[test]
+    fn other_inputs_are_not_authors() {
+        for input in [
+            "",
+            "12345",
+            "two words",
+            "https://archiveofourown.org/works/12345",
+            "https://archiveofourown.org/users/writer/bookmarks",
+            "https://example.com/users/writer",
+        ] {
+            assert_eq!(parse_subscription(input), None, "{input}");
+        }
+    }
+
+    #[test]
+    fn fic_authors_map_to_their_account() {
+        assert_eq!(author_subscription("Gummy_bean"), user("Gummy_bean", None));
+        assert_eq!(
+            author_subscription("Pen Name (writer)"),
+            user("writer", None)
+        );
+        assert_eq!(author_subscription("Anonymous"), None);
+        assert_eq!(author_subscription("orphan_account"), None);
+        assert_eq!(author_subscription("Old Name (orphan_account)"), None);
+    }
+}

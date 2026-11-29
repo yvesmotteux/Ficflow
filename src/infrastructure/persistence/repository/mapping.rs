@@ -7,6 +7,7 @@ use crate::domain::fanfiction::{Fanfiction, Rating, ReadingStatus, UserRating};
 use crate::domain::inbox::InboxMessage;
 use crate::domain::series::{Series, SeriesWork};
 use crate::domain::shelf::{Shelf, ShelfKind};
+use crate::domain::subscription::{Subscription, SubscriptionTarget, Watermark};
 
 pub fn row_to_shelf(row: &Row) -> Result<Shelf, rusqlite::Error> {
     let kind = match row.get::<_, String>("kind")?.as_str() {
@@ -115,6 +116,32 @@ pub fn row_to_inbox_message(row: &Row) -> Result<InboxMessage, rusqlite::Error> 
         created_at: timestamp(row, "created_at")?,
         read_at,
         content: serde_json::from_str(&content).map_err(|_| invalid_text_column(row, "content"))?,
+    })
+}
+
+pub fn row_to_subscription(row: &Row) -> Result<Subscription, rusqlite::Error> {
+    let kind: String = row.get("kind")?;
+    let key: String = row.get("target")?;
+    let watermark = match optional_timestamp(row, "newest_seen")? {
+        Some(day) => {
+            let ids: Option<String> = row.get("seen_ids")?;
+            let ids = match ids {
+                Some(json) => {
+                    serde_json::from_str(&json).map_err(|_| invalid_text_column(row, "seen_ids"))?
+                }
+                None => Vec::new(),
+            };
+            Some(Watermark { day, ids })
+        }
+        None => None,
+    };
+    Ok(Subscription {
+        id: row.get("id")?,
+        target: SubscriptionTarget::from_parts(&kind, &key)
+            .ok_or_else(|| invalid_text_column(row, "kind"))?,
+        created_at: timestamp(row, "created_at")?,
+        last_checked_at: optional_timestamp(row, "last_checked_at")?,
+        watermark,
     })
 }
 

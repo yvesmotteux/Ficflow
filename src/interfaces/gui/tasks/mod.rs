@@ -37,6 +37,7 @@ pub enum ImportSource {
     Ids(Vec<u64>),
     List(Ao3List),
     Sync(Ao3List),
+    Subscription { id: u64, label: String, first: bool },
 }
 
 impl ImportSource {
@@ -44,6 +45,7 @@ impl ImportSource {
         match self {
             ImportSource::Ids(ids) => format!("{} fic IDs", ids.len()),
             ImportSource::List(list) | ImportSource::Sync(list) => list.label.clone(),
+            ImportSource::Subscription { label, .. } => label.clone(),
         }
     }
 }
@@ -257,6 +259,31 @@ impl TaskExecutor {
         };
         if let TaskKind::Import { source } = task.kind {
             self.send_import(source, true);
+        }
+    }
+
+    pub fn is_checking_subscription(&self, subscription_id: u64) -> bool {
+        lock(&self.shared.tasks).iter().any(|t| {
+            matches!(
+                t.status,
+                TaskStatus::Running | TaskStatus::NeedsConfirmation(_)
+            ) && matches!(
+                &t.kind,
+                TaskKind::Import {
+                    source: ImportSource::Subscription { id, .. }
+                } if *id == subscription_id
+            )
+        })
+    }
+
+    pub fn only_new_from_now(&self, task_id: u64) {
+        let mut tasks = lock(&self.shared.tasks);
+        if let Some(task) = tasks
+            .iter_mut()
+            .find(|t| t.id == task_id && matches!(t.status, TaskStatus::NeedsConfirmation(_)))
+        {
+            task.display = format!("{}: only new works from now on", task.display);
+            task.status = TaskStatus::Done;
         }
     }
 
