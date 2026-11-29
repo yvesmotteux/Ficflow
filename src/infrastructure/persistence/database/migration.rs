@@ -114,6 +114,11 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), FicflowError> {
             CREATE INDEX idx_series_work_work ON series_work(work_id);
         "#,
         ),
+        M::up(
+            r#"
+            ALTER TABLE fanfiction ADD COLUMN removed_from_ao3 BOOLEAN NOT NULL DEFAULT 0;
+        "#,
+        ),
     ]);
 
     migrations.to_latest(conn)?;

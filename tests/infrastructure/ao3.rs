@@ -72,6 +72,7 @@ mod tests {
             user_rating: None,
             personal_note: None,
             last_checked_date: Utc::now(),
+            removed_from_ao3: false,
             chapter_ids: Vec::new(),
             series: Vec::new(),
             epub_path: None,

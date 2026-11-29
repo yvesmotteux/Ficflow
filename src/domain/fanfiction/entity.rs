@@ -49,6 +49,8 @@ pub struct Fanfiction {
     pub personal_note: Option<String>,    // Custom field
     pub last_checked_date: DateTime<Utc>, // Custom field (last update check)
     #[serde(skip)]
+    pub removed_from_ao3: bool,
+    #[serde(skip)]
     pub chapter_ids: Vec<u64>,
     #[serde(skip)]
     pub series: Vec<SeriesRef>,
