@@ -46,6 +46,10 @@ mod tests {
         }
     }
 
+    fn epub_dir(db_path: &Path) -> PathBuf {
+        db_path.parent().unwrap().join("backups/epubs")
+    }
+
     fn run_cli_command(
         args: &[&str],
         db_path: &Path,
@@ -66,6 +70,7 @@ mod tests {
 
         let mut cmd = Command::new(binary_path);
         cmd.env("FICFLOW_DB_PATH", db_path.to_str().unwrap())
+            .env("FICFLOW_EPUB_DIR", epub_dir(db_path))
             .env("AO3_BASE_URL", mock_url);
         if let Some((key, value)) = additional_env {
             cmd.env(key, value);

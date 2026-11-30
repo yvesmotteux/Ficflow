@@ -92,6 +92,10 @@ impl DesktopNotifier for RecordingNotifier {
 
 pub const TEST_PROGRAM: &str = "/opt/My Apps/Ficflow.AppImage";
 
+fn epub_dir(dir: &std::path::Path) -> PathBuf {
+    dir.join("app-data/epubs")
+}
+
 fn login_entry(dir: &std::path::Path) -> PathBuf {
     dir.join("autostart/ficflow.desktop")
 }
@@ -202,6 +206,7 @@ impl GuiHarness {
         let notifier = Arc::new(RecordingNotifier::default());
         let config = FicflowConfig {
             db_path: Some(db_path.clone()),
+            epub_dir: Some(epub_dir(temp_dir.path())),
             session_store: session_store.clone(),
             session_site: ao3_urls[0].clone(),
             ao3_urls,
@@ -236,6 +241,7 @@ impl GuiHarness {
     pub fn restart(&mut self, ao3_urls: Vec<String>) {
         let config = FicflowConfig {
             db_path: Some(self.db_path.clone()),
+            epub_dir: Some(epub_dir(self._temp_dir.path())),
             session_store: self.session_store.clone(),
             session_site: ao3_urls[0].clone(),
             ao3_urls,
@@ -249,6 +255,10 @@ impl GuiHarness {
         };
         self.app = FicflowApp::with_config(&self.ctx, config)
             .expect("FicflowApp::with_config failed on restart");
+    }
+
+    pub fn epub_dir(&self) -> PathBuf {
+        epub_dir(self._temp_dir.path())
     }
 
     pub fn login_entry(&self) -> PathBuf {

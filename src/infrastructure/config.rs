@@ -11,6 +11,8 @@ const APP_DIR: &str = "ficflow";
 const CONFIG_FILE: &str = "config.toml";
 const DB_FILE: &str = "fanfictions.db";
 pub const DB_PATH_ENV: &str = "FICFLOW_DB_PATH";
+pub const EPUB_DIR_ENV: &str = "FICFLOW_EPUB_DIR";
+const EPUB_DIR: &str = "epubs";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Config {
@@ -80,7 +82,18 @@ fn resolve_db_path(configured: Option<&Path>) -> Result<PathBuf, FicflowError> {
     if let Some(path) = configured {
         return Ok(path.to_path_buf());
     }
+    Ok(app_data_dir()?.join(DB_FILE))
+}
+
+pub fn resolve_epub_dir() -> Result<PathBuf, FicflowError> {
+    if let Ok(path) = env::var(EPUB_DIR_ENV) {
+        return Ok(PathBuf::from(path));
+    }
+    Ok(app_data_dir()?.join(EPUB_DIR))
+}
+
+fn app_data_dir() -> Result<PathBuf, FicflowError> {
     let data_dir = dirs_next::data_local_dir()
         .ok_or_else(|| FicflowError::Other("Failed to determine user data directory".into()))?;
-    Ok(data_dir.join(APP_DIR).join(DB_FILE))
+    Ok(data_dir.join(APP_DIR))
 }

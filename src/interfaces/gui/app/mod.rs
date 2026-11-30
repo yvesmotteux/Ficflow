@@ -41,6 +41,7 @@ use crate::domain::shelf::{AutoShelfCriteria, Shelf, ShelfKind};
 use crate::domain::subscription::{Subscription, SubscriptionTarget};
 use crate::error::FicflowError;
 use crate::infrastructure::SqliteRepository;
+use crate::infrastructure::config::resolve_epub_dir;
 use crate::infrastructure::external::ao3::ao3_client::DEFAULT_MIN_REQUEST_GAP;
 use crate::infrastructure::external::ao3::fetcher::{ao3_urls_from_env, session_site_from_env};
 use crate::infrastructure::external::ao3::session::{KeychainSessionStore, SessionStore};
@@ -158,6 +159,7 @@ pub enum ActiveModal {
 #[derive(Clone)]
 pub struct FicflowConfig {
     pub db_path: Option<PathBuf>,
+    pub epub_dir: Option<PathBuf>,
     pub ao3_urls: Vec<String>,
     pub max_retry_cycles: u32,
     pub latest_release_url: String,
@@ -175,6 +177,7 @@ impl Default for FicflowConfig {
         let (ao3_urls, max_retry_cycles) = ao3_urls_from_env();
         Self {
             db_path: None,
+            epub_dir: None,
             ao3_urls,
             max_retry_cycles,
             latest_release_url: LATEST_RELEASE_URL.to_string(),
@@ -213,6 +216,10 @@ impl FicflowApp {
                 .resolved_db_path()
                 .map_err(InitError::Database)?,
         };
+        let epubs = EpubFolder::new(match config.epub_dir {
+            Some(dir) => dir,
+            None => resolve_epub_dir().map_err(InitError::Database)?,
+        });
         let connection = open_configured_db(&db_path).map_err(InitError::Database)?;
         let cache = LibraryCache::load(&connection);
         let chrome = FrameChrome::new().map_err(InitError::Chrome)?;
@@ -230,6 +237,7 @@ impl FicflowApp {
                 min_gap: config.request_gap,
             },
             db_path.clone(),
+            epubs.clone(),
             config.background_refresh,
             app_config.background_checks,
             app_config.backup_epubs,
@@ -240,7 +248,7 @@ impl FicflowApp {
             control: ControlHandle::new(control_tx, Arc::clone(&window)),
             controls,
             connection,
-            epubs: EpubFolder::for_library(&db_path),
+            epubs,
             current_db_path: db_path,
             cache,
             chrome,

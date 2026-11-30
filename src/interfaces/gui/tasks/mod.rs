@@ -5,6 +5,7 @@
 
 pub mod worker;
 
+use crate::infrastructure::persistence::epub_folder::EpubFolder;
 use std::mem;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -180,6 +181,7 @@ impl TaskExecutor {
     pub fn spawn(
         fetcher_setup: FetcherSetup,
         db_path: PathBuf,
+        epubs: EpubFolder,
         schedule: Option<RefreshSchedule>,
         background_enabled: bool,
         epub_backups: bool,
@@ -189,7 +191,7 @@ impl TaskExecutor {
         let worker_shared = Arc::clone(&shared);
         let worker = thread::Builder::new()
             .name("ficflow-tasks".into())
-            .spawn(move || worker::run(rx, worker_shared, fetcher_setup, db_path, schedule))
+            .spawn(move || worker::run(rx, worker_shared, fetcher_setup, db_path, epubs, schedule))
             .expect("failed to spawn task-worker thread");
         Self {
             shared,
