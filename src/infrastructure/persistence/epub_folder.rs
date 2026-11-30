@@ -10,11 +10,8 @@ pub struct EpubFolder {
 }
 
 impl EpubFolder {
-    pub fn for_library(db_path: &Path) -> Self {
-        let library_dir = db_path.parent().unwrap_or(Path::new("."));
-        Self {
-            dir: library_dir.join("epubs"),
-        }
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
     }
 
     pub fn dir(&self) -> &Path {

@@ -46,6 +46,37 @@ mod tests {
         }
     }
 
+    fn epub_dir(db_path: &Path) -> PathBuf {
+        db_path.parent().unwrap().join("backups/epubs")
+    }
+
+    #[test]
+    fn deleting_a_fic_removes_its_epub_from_the_epub_folder_not_from_next_to_the_library()
+    -> Result<(), Box<dyn Error>> {
+        let test_db = setup_test_db();
+        let (mock_server, fic_id) = fixtures::given_mock_ao3_server();
+        let base = mock_server.base_url();
+        let db_path = &test_db.db_path;
+        run_cli_command(&["add", &fic_id.to_string()], db_path, &base, None);
+        let saved = epub_dir(db_path).join(format!("{fic_id}.epub"));
+        let next_to_library = db_path
+            .parent()
+            .unwrap()
+            .join(format!("epubs/{fic_id}.epub"));
+        for path in [&saved, &next_to_library] {
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::write(path, b"epub")?;
+        }
+
+        let (_, err, status) =
+            run_cli_command(&["delete", &fic_id.to_string()], db_path, &base, None);
+
+        assertions::then_command_succeeded(status, &err, None, None);
+        assert!(!saved.exists());
+        assert!(next_to_library.exists());
+        Ok(())
+    }
+
     fn run_cli_command(
         args: &[&str],
         db_path: &Path,
@@ -66,6 +97,7 @@ mod tests {
 
         let mut cmd = Command::new(binary_path);
         cmd.env("FICFLOW_DB_PATH", db_path.to_str().unwrap())
+            .env("FICFLOW_EPUB_DIR", epub_dir(db_path))
             .env("AO3_BASE_URL", mock_url);
         if let Some((key, value)) = additional_env {
             cmd.env(key, value);

@@ -90,11 +90,11 @@ mod tests {
 
         epub.assert_calls(0);
         assert_eq!(saved_epub(&h), None);
-        assert!(!h.db_path.parent().unwrap().join("epubs").exists());
+        assert!(!h.epub_dir().exists());
     }
 
     #[test]
-    fn adding_a_fic_saves_its_epub_next_to_the_library_using_the_login() {
+    fn adding_a_fic_saves_its_epub_in_the_epub_folder_using_the_login() {
         let server = MockServer::start();
         given_work(&server);
         let epub = server.mock(|when, then| {
@@ -114,13 +114,11 @@ mod tests {
         wait_for_epub(&mut h, b"epub v1");
 
         epub.assert_calls(1);
-        let expected = h
-            .db_path
-            .parent()
-            .unwrap()
-            .join("epubs")
-            .join(format!("{FIC_ID}.epub"));
-        assert_eq!(h.app.epub_path(FIC_ID), Some(expected));
+        assert_eq!(
+            h.app.epub_path(FIC_ID),
+            Some(h.epub_dir().join(format!("{FIC_ID}.epub")))
+        );
+        assert!(!h.db_path.parent().unwrap().join("epubs").exists());
     }
 
     #[test]

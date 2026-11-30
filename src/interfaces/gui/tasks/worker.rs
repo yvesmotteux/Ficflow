@@ -64,6 +64,7 @@ pub fn run(
     shared: Arc<WorkerShared>,
     setup: FetcherSetup,
     db_path: PathBuf,
+    epubs: EpubFolder,
     schedule: Option<RefreshSchedule>,
 ) {
     // Open the same SQLite file the GUI reads from so the worker's writes
@@ -88,7 +89,6 @@ pub fn run(
         }
     };
     let repo = SqliteRepository::new(&conn);
-    let epubs = EpubFolder::for_library(&db_path);
     let mut background = Background {
         refresher: BackgroundRefresher::new(schedule.unwrap_or_default(), Utc::now()),
         automatic: schedule.is_some(),
