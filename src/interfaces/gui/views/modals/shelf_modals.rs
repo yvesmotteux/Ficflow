@@ -317,6 +317,15 @@ fn build_criteria(logic: ClauseLogic, clauses: &[ClauseRow]) -> AutoShelfCriteri
     }
 }
 
+fn short_name(name: &str) -> &str {
+    let end = [" (", " - "]
+        .iter()
+        .filter_map(|separator| name.find(separator))
+        .min()
+        .unwrap_or(name.len());
+    &name[..end]
+}
+
 /// Shared by both creating a new auto-shelf (`shelf_id: None`) and
 /// editing an existing one's name + criteria (`shelf_id: Some`) — one
 /// state type and one modal for both, since the two only differ in
@@ -341,6 +350,11 @@ impl AutoShelfState {
     /// Pre-filled from a "create auto-shelf from this tag" context-menu
     /// click: one clause already set.
     pub fn prefilled(field: ClauseFieldKind, value: String) -> Self {
+        let value = if field.offers_name_match() {
+            short_name(&value).to_string()
+        } else {
+            value
+        };
         Self {
             clauses: vec![ClauseRow::new(field, value)],
             ..Self::new()
