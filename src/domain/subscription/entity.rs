@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
 
+use super::search::search_name;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SubscriptionKind {
     User,
@@ -89,7 +91,7 @@ impl SubscriptionTarget {
             } => format!("Works by {pseud} ({name})"),
             SubscriptionTarget::Collection { name } => format!("Collection {name}"),
             SubscriptionTarget::Series { id } => format!("Series {id}"),
-            SubscriptionTarget::Search { .. } => "AO3 search".to_string(),
+            SubscriptionTarget::Search { path } => search_name(path),
         }
     }
 
@@ -127,7 +129,7 @@ impl Subscription {
     pub fn label(&self) -> String {
         match (&self.target, &self.title) {
             (SubscriptionTarget::Series { .. }, Some(title)) => format!("Series {title}"),
-            (SubscriptionTarget::Search { .. }, Some(title)) => format!("Search: {title}"),
+            (SubscriptionTarget::Search { path }, _) => search_name(path),
             _ => self.target.label(),
         }
     }
