@@ -563,4 +563,79 @@ mod tests {
         assert!(h.app.inbox_messages().is_empty());
         assert_eq!(stored_watermark(&h).map(|w| w.day), Some(day(2026, 11, 25)));
     }
+
+    const FILTERED_SEARCH: &str = "/works?include_work_search%5Brating_ids%5D%5B%5D=10\
+         &include_work_search%5Bfandom_ids%5D%5B%5D=136512\
+         &exclude_work_search%5Bfreeform_ids%5D%5B%5D=176&tag_id=Wingfic";
+    const NAMED_FROM_LINK: &str =
+        "Search: Wingfic \u{00B7} 1 ticked tag \u{00B7} General \u{00B7} 1 excluded tag";
+    const NAMED_FROM_PAGE: &str = "Search: Wingfic \u{00B7} Hazbin Hotel (Cartoon) \u{00B7} \
+         General \u{00B7} not Angst & Caf\u{00E9}s";
+
+    fn boot_with_saved_search(server: &MockServer, path: &str, title: &str) -> GuiHarness {
+        let (conn, db_path, td) = fixtures::given_test_database();
+        let repo = SqliteRepository::new(&conn);
+        let subscription = repo
+            .add_subscription(&SubscriptionTarget::Search {
+                path: path.to_string(),
+            })
+            .unwrap();
+        repo.set_subscription_title(subscription.id, title).unwrap();
+        repo.mark_subscription_checked(subscription.id, Utc::now())
+            .unwrap();
+        repo.set_subscription_watermark(
+            subscription.id,
+            &Watermark {
+                day: day(2026, 12, 19),
+                ids: vec![96000002],
+            },
+        )
+        .unwrap();
+        let mut h = GuiHarness::with_db(vec![server.base_url()], conn, db_path, td);
+        h.step();
+        h
+    }
+
+    fn check_now(h: &mut GuiHarness) {
+        let id = h.app.subscriptions()[0].id;
+        h.app.check_subscription_now(id);
+        assert!(h.wait_for_tasks(2000));
+        settle(h);
+    }
+
+    #[test]
+    fn a_saved_search_is_renamed_from_its_link_then_learns_the_ticked_names() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        let mut page = server.mock(|when, then| {
+            when.method(GET)
+                .path("/works")
+                .query_param("tag_id", "Wingfic");
+            then.status(200).body(fixture("lists/filtered_tag_works"));
+        });
+        let mut h = boot_with_saved_search(&server, FILTERED_SEARCH, "AO3 search");
+
+        assert_eq!(h.app.subscriptions()[0].label(), NAMED_FROM_LINK);
+        page.assert_calls(0);
+
+        check_now(&mut h);
+
+        page.assert_calls(1);
+        assert_eq!(h.app.subscriptions()[0].label(), NAMED_FROM_PAGE);
+        assert_eq!(
+            new_work_messages(&h),
+            vec![(96000001, NAMED_FROM_PAGE.to_string())]
+        );
+
+        page.delete();
+        server.mock(|when, then| {
+            when.method(GET).path("/works");
+            then.status(200).body("<div id=\"main\"></div>");
+        });
+        h.restart(vec![server.base_url()]);
+        h.step();
+        check_now(&mut h);
+
+        assert_eq!(h.app.subscriptions()[0].label(), NAMED_FROM_PAGE);
+    }
 }

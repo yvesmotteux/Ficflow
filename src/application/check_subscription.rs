@@ -5,7 +5,7 @@ use super::sync_series::sync_series;
 use crate::domain::fanfiction::{Fanfiction, FanfictionFetcher, FanfictionOps, WorkList};
 use crate::domain::inbox::{InboxMessage, InboxOps, MessageContent};
 use crate::domain::series::SeriesOps;
-use crate::domain::subscription::{SubscriptionOps, SubscriptionTarget, Watermark};
+use crate::domain::subscription::{Subscription, SubscriptionOps, SubscriptionTarget, Watermark};
 use crate::error::FicflowError;
 
 pub fn mark_subscription_checked(
@@ -66,6 +66,7 @@ pub fn plan_subscription_check(
         None => fetcher.fetch_work_ids(&path, limit.unwrap_or(usize::MAX))?,
         Some(watermark) => fetcher.fetch_work_ids_since(&path, watermark.day)?,
     };
+    remember_ticked_names(subscription_ops, &subscription, &list)?;
     let next = advance(subscription.watermark.as_ref(), &list);
     let save = |watermark: Option<Watermark>| match watermark {
         Some(watermark) => subscription_ops.set_subscription_watermark(subscription_id, &watermark),
@@ -103,6 +104,22 @@ pub fn plan_subscription_check(
     save(next)?;
     let already = candidates.len() - new_ids.len();
     Ok(ImportPlan::Add { new_ids, already })
+}
+
+fn remember_ticked_names(
+    subscription_ops: &dyn SubscriptionOps,
+    subscription: &Subscription,
+    list: &WorkList,
+) -> Result<(), FicflowError> {
+    if !matches!(subscription.target, SubscriptionTarget::Search { .. })
+        || list.ticked_names.is_empty()
+    {
+        return Ok(());
+    }
+    let mut names = subscription.ticked_names();
+    names.extend(list.ticked_names.clone());
+    let names = serde_json::to_string(&names).expect("a map of names serializes");
+    subscription_ops.set_subscription_title(subscription.id, &names)
 }
 
 #[allow(clippy::too_many_arguments)]

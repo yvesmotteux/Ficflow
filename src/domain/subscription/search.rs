@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 const MAX_NAME_CHARS: usize = 80;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -15,7 +17,7 @@ enum Slot {
     Other,
 }
 
-fn search_criteria(path: &str) -> Vec<String> {
+pub fn search_criteria(path: &str, ticked_names: &BTreeMap<u64, String>) -> Vec<String> {
     let (base, query) = path.split_once('?').unwrap_or((path, ""));
     let mut found = Vec::new();
     let mut user = None;
@@ -93,11 +95,14 @@ fn search_criteria(path: &str) -> Vec<String> {
                     } else {
                         Slot::Tag
                     };
-                    match fixed {
+                    let name = fixed
+                        .or_else(|| ticked_names.get(&id?).map(String::as_str))
+                        .map(str::to_string);
+                    match name {
                         Some(name) if excluded => {
                             found.push((Slot::Excluded, format!("not {name}")))
                         }
-                        Some(name) => found.push((slot, name.to_string())),
+                        Some(name) => found.push((slot, name)),
                         None if excluded => unnamed_excluded += 1,
                         None => unnamed += 1,
                     }
@@ -163,8 +168,8 @@ fn search_criteria(path: &str) -> Vec<String> {
     criteria
 }
 
-pub fn search_name(path: &str) -> String {
-    let criteria = search_criteria(path);
+pub fn search_name(path: &str, ticked_names: &BTreeMap<u64, String>) -> String {
+    let criteria = search_criteria(path, ticked_names);
     if criteria.is_empty() {
         return "AO3 search".to_string();
     }
