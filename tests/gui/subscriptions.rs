@@ -719,4 +719,42 @@ mod tests {
 
         assert!(hovered, "the full criteria weren't shown on hover");
     }
+
+    #[test]
+    fn a_long_search_name_stays_clear_of_the_inbox_and_task_buttons() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        server.mock(|when, then| {
+            when.method(GET).path("/works");
+            then.status(200).body(fixture("lists/filtered_tag_works"));
+        });
+        let mut h = boot_with_saved_search(&server, FILTERED_SEARCH, "AO3 search");
+        check_now(&mut h);
+        let mut shown = |view: View| {
+            h.app.open_view(view);
+            for frame in 0..3 {
+                narrow_frame(&mut h, f64::from(frame), Vec::new());
+            }
+            narrow_frame(&mut h, 3.0, Vec::new())
+        };
+        let drawn = |shapes: &[(String, egui::Rect)], start: &str| {
+            let (_, rect) = shapes
+                .iter()
+                .find(|(text, _)| text.starts_with(start))
+                .unwrap_or_else(|| panic!("{start} not drawn: {shapes:?}"));
+            *rect
+        };
+
+        let inbox = shown(View::Inbox);
+        let summary = drawn(&inbox, "New work from");
+        for button in ["Read on AO3", "Show in library"] {
+            let button = drawn(&inbox, button);
+            assert!(!summary.intersects(button), "{summary:?} under {button:?}");
+        }
+
+        let tasks = shown(View::Tasks);
+        let name = drawn(&tasks, "Search: Wingfic");
+        let status = drawn(&tasks, "Done");
+        assert!(name.max.x <= status.min.x, "{name:?} under {status:?}");
+    }
 }

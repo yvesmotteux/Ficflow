@@ -73,7 +73,6 @@ pub fn draw(ui: &mut Ui, state: TasksViewState<'_>) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format_kind(&task.kind)).strong());
                     ui.separator();
-                    ui.add(egui::Label::new(&task.display).truncate().selectable(false));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(RichText::new(relative_time(task.started_at, now)).weak());
                         match &task.status {
@@ -123,6 +122,9 @@ pub fn draw(ui: &mut Ui, state: TasksViewState<'_>) {
                                 ui.label(RichText::new("Failed").color(theme::error(ui.visuals())));
                             }
                         }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(egui::Label::new(&task.display).truncate().selectable(false));
+                        });
                     });
                 });
                 // Second line, only for failed tasks: the actual error message,
