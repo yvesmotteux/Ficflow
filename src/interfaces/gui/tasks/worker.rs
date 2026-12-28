@@ -363,7 +363,7 @@ fn publish_progress(shared: &WorkerShared, import_id: u64, progress: &ImportProg
 fn ask_confirmation(shared: &WorkerShared, task_id: u64, label: &str, count: Option<usize>) {
     let message = match count {
         Some(count) => format!(
-            "{label} has {} fics. Adding them all would take about {}.",
+            "{label} has {} fics.\nAdding them all would take about {}.",
             format_thousands(count as u32),
             estimate(count)
         ),

@@ -363,7 +363,7 @@ mod tests {
         match subscription_task(&h).unwrap().status {
             TaskStatus::NeedsConfirmation(message) => assert_eq!(
                 message,
-                "Works by Prolific has 112 fics. Adding them all would take about 8 min."
+                "Works by Prolific has 112 fics.\nAdding them all would take about 8 min."
             ),
             other => panic!("expected a confirmation request, got {other:?}"),
         }
@@ -433,7 +433,7 @@ mod tests {
         match subscription_task(&h).unwrap().status {
             TaskStatus::NeedsConfirmation(message) => assert_eq!(
                 message,
-                "Collection HP_Yule_Bliss_Parent_Collection has 112 fics. \
+                "Collection HP_Yule_Bliss_Parent_Collection has 112 fics.\n\
                  Adding them all would take about 8 min."
             ),
             other => panic!("expected a confirmation request, got {other:?}"),
