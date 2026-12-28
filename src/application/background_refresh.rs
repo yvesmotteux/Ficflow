@@ -33,7 +33,16 @@ impl Default for RefreshSchedule {
 }
 
 pub fn is_followed_closely(fic: &Fanfiction) -> bool {
-    !fic.complete && !fic.removed_from_ao3 && fic.reading_status != ReadingStatus::Abandoned
+    !fic.complete
+        && !fic.removed_from_ao3
+        && !matches!(
+            fic.reading_status,
+            ReadingStatus::Abandoned | ReadingStatus::LibraryOnly
+        )
+}
+
+fn is_series_followed_closely(series: &Series, fics: &[Fanfiction]) -> bool {
+    !series.complete && !series.is_library_only(fics)
 }
 
 #[derive(Debug, PartialEq)]
@@ -142,6 +151,7 @@ impl BackgroundRefresher {
     pub fn next_series_due(
         &mut self,
         series: &[Series],
+        fics: &[Fanfiction],
         skip: &[u64],
         now: DateTime<Utc>,
     ) -> Option<u64> {
@@ -154,7 +164,7 @@ impl BackgroundRefresher {
             if let Some(s) = series
                 .iter()
                 .filter(eligible)
-                .filter(|s| !s.complete)
+                .filter(|s| is_series_followed_closely(s, fics))
                 .min_by_key(|s| s.last_checked_date)
             {
                 return Some(s.id);
@@ -166,7 +176,7 @@ impl BackgroundRefresher {
             if let Some(s) = series
                 .iter()
                 .filter(eligible)
-                .filter(|s| s.complete && s.last_checked_date < stale)
+                .filter(|s| !is_series_followed_closely(s, fics) && s.last_checked_date < stale)
                 .min_by_key(|s| s.last_checked_date)
             {
                 return Some(s.id);
