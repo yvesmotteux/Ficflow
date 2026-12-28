@@ -42,10 +42,31 @@ impl ClauseFieldKind {
             ClauseFieldKind::Status => "Status",
         }
     }
+
+    fn offers_name_match(&self) -> bool {
+        matches!(self, ClauseFieldKind::Fandom | ClauseFieldKind::Character)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum NameMatch {
+    #[default]
+    Contains,
+    Exact,
+}
+
+impl NameMatch {
+    fn label(&self) -> &'static str {
+        match self {
+            NameMatch::Contains => "contains",
+            NameMatch::Exact => "is exactly",
+        }
+    }
 }
 
 pub struct ClauseRow {
     pub field: ClauseFieldKind,
+    pub name_match: NameMatch,
     pub value: String,
     pub status: ReadingStatus,
 }
@@ -54,8 +75,16 @@ impl ClauseRow {
     fn new(field: ClauseFieldKind, value: String) -> Self {
         Self {
             field,
+            name_match: NameMatch::default(),
             value,
             status: ReadingStatus::PlanToRead,
+        }
+    }
+
+    fn exact(field: ClauseFieldKind, value: String) -> Self {
+        Self {
+            name_match: NameMatch::Exact,
+            ..Self::new(field, value)
         }
     }
 
@@ -65,9 +94,15 @@ impl ClauseRow {
         match self.field {
             ClauseFieldKind::Status => Some(Clause::Status(self.status)),
             ClauseFieldKind::Tag => text(Clause::Tag),
-            ClauseFieldKind::Fandom => text(Clause::Fandom),
+            ClauseFieldKind::Fandom => text(match self.name_match {
+                NameMatch::Contains => Clause::Fandom,
+                NameMatch::Exact => Clause::FandomExact,
+            }),
             ClauseFieldKind::Relationship => text(Clause::Relationship),
-            ClauseFieldKind::Character => text(Clause::Character),
+            ClauseFieldKind::Character => text(match self.name_match {
+                NameMatch::Contains => Clause::Character,
+                NameMatch::Exact => Clause::CharacterExact,
+            }),
             ClauseFieldKind::Author => text(Clause::Author),
         }
     }
@@ -76,8 +111,10 @@ impl ClauseRow {
         match clause {
             Clause::Tag(v) => Self::new(ClauseFieldKind::Tag, v.clone()),
             Clause::Fandom(v) => Self::new(ClauseFieldKind::Fandom, v.clone()),
+            Clause::FandomExact(v) => Self::exact(ClauseFieldKind::Fandom, v.clone()),
             Clause::Relationship(v) => Self::new(ClauseFieldKind::Relationship, v.clone()),
             Clause::Character(v) => Self::new(ClauseFieldKind::Character, v.clone()),
+            Clause::CharacterExact(v) => Self::exact(ClauseFieldKind::Character, v.clone()),
             Clause::Author(v) => Self::new(ClauseFieldKind::Author, v.clone()),
             Clause::Status(status) => {
                 let mut row = Self::new(ClauseFieldKind::Status, String::new());
@@ -109,6 +146,8 @@ pub enum CreateChoice {
     Normal(String),
     Auto,
 }
+
+const CLAUSE_ROW_WIDTH: f32 = 540.0;
 
 /// Renders the AND/OR toggle and clause rows shared by the create and
 /// edit-criteria modals.
@@ -143,6 +182,19 @@ fn draw_clause_builder(
                         ui.selectable_value(&mut row.field, field, field.label());
                     }
                 });
+            if row.field.offers_name_match() {
+                ComboBox::from_id_salt(("auto-shelf-name-match", i))
+                    .selected_text(row.name_match.label())
+                    .show_ui(ui, |ui| {
+                        for name_match in [NameMatch::Contains, NameMatch::Exact] {
+                            ui.selectable_value(
+                                &mut row.name_match,
+                                name_match,
+                                name_match.label(),
+                            );
+                        }
+                    });
+            }
             let options = match row.field {
                 ClauseFieldKind::Status => None,
                 ClauseFieldKind::Tag => Some(&distinct_values.tags),
@@ -297,6 +349,7 @@ pub fn draw_auto_shelf(
         "Create auto-shelf"
     };
     show_modal(ctx, title, |ui| {
+        ui.set_min_width(CLAUSE_ROW_WIDTH);
         ui.label("Name:");
         let resp = ui.text_edit_singleline(&mut state.name);
         if !is_edit && !resp.has_focus() && state.name.is_empty() {
