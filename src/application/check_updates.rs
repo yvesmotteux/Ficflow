@@ -1,5 +1,5 @@
 use super::sync_series::sync_fic_series;
-use crate::domain::fanfiction::{Fanfiction, FanfictionFetcher, FanfictionOps};
+use crate::domain::fanfiction::{Fanfiction, FanfictionFetcher, FanfictionOps, ReadingStatus};
 use crate::domain::inbox::{InboxMessage, InboxOps, MessageContent};
 use crate::domain::series::SeriesOps;
 use crate::error::FicflowError;
@@ -34,7 +34,9 @@ pub fn check_fic_updates(
     fanfiction_ops.save_fanfiction(&updated)?;
     sync_fic_series(fetcher, series_ops, &updated)?;
 
-    let message = if updated.chapters_published > current.chapters_published {
+    let message = if updated.chapters_published > current.chapters_published
+        && updated.reading_status != ReadingStatus::LibraryOnly
+    {
         Some(
             inbox_ops.post_message(&MessageContent::NewChapters {
                 fic_id,

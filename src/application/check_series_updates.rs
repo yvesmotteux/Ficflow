@@ -20,7 +20,8 @@ pub fn check_series_updates(
     };
     let series = sync_series(fetcher, series_ops, series_id)?;
     let mut messages = Vec::new();
-    if !announce || known.is_empty() {
+    if !announce || known.is_empty() || series.is_library_only(&fanfiction_ops.list_fanfictions()?)
+    {
         return Ok((series, messages));
     }
     for work in &series.works {

@@ -141,6 +141,7 @@ mod tests {
         idle(&mut h);
         stale.assert_calls(1);
         recent.assert_calls(0);
+        assert!(h.app.inbox_messages().is_empty());
     }
 
     #[test]
@@ -335,6 +336,28 @@ mod tests {
         idle(&mut h);
 
         pages.assert_calls(0);
+    }
+
+    #[test]
+    fn a_series_of_library_only_fics_does_not_announce_new_parts() {
+        let server = MockServer::start();
+        let pages = serve_series(&server);
+        let mut stale = known_series();
+        stale.last_checked_date = Utc::now() - chrono::Duration::days(20);
+        let mut h = boot_with_parts(&server, stale, &[ReadingStatus::LibraryOnly]);
+
+        assert!(wait_until(&mut h, 400, |h| {
+            SqliteRepository::new(&h.conn)
+                .get_series(SERIES_ID)
+                .unwrap()
+                .works
+                .iter()
+                .any(|w| w.work_id == LAST_PART)
+        }));
+        idle(&mut h);
+
+        pages.assert_calls(1);
+        assert!(h.app.inbox_messages().is_empty());
     }
 
     #[test]
