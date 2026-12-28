@@ -11,7 +11,7 @@ mod tests {
     use ficflow::domain::subscription::{SubscriptionOps, SubscriptionTarget, Watermark};
     use ficflow::infrastructure::SqliteRepository;
     use ficflow::infrastructure::external::ao3::parser::parse_series_page;
-    use ficflow::interfaces::gui::{ImportSource, TaskKind, TaskState, TaskStatus};
+    use ficflow::interfaces::gui::{ImportSource, TaskKind, TaskState, TaskStatus, View};
 
     use crate::common::fixtures;
     use crate::harness::GuiHarness;
@@ -637,5 +637,86 @@ mod tests {
         check_now(&mut h);
 
         assert_eq!(h.app.subscriptions()[0].label(), NAMED_FROM_PAGE);
+    }
+
+    const WIDTH: f32 = 640.0;
+
+    fn narrow_frame(
+        h: &mut GuiHarness,
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Rect)> {
+        fn collect(shape: &egui::Shape, found: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(text) => found.push((
+                    text.galley
+                        .rows
+                        .iter()
+                        .map(|row| row.text())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    text.visual_bounding_rect(),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, found)),
+                _ => {}
+            }
+        }
+        let output = h.step_with_input(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(WIDTH, 600.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        });
+        let mut found = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn a_long_search_name_leaves_the_buttons_on_screen_and_hovers_in_full() {
+        let server = MockServer::start();
+        let path = format!(
+            "/works?tag_id=Wingfic&work_search%5Bquery%5D={}",
+            "feathers+".repeat(20)
+        );
+        let mut h = boot_with_saved_search(&server, &path, "AO3 search");
+        h.app.open_view(View::Subscriptions);
+        for frame in 0..3 {
+            narrow_frame(&mut h, f64::from(frame), Vec::new());
+        }
+
+        let shown = narrow_frame(&mut h, 3.0, Vec::new());
+        let drawn = |start: &str| {
+            let (_, rect) = shown
+                .iter()
+                .find(|(text, _)| text.starts_with(start))
+                .unwrap_or_else(|| panic!("{start} not drawn: {shown:?}"));
+            *rect
+        };
+        let name = drawn("Search: Wingfic");
+        let check_now = drawn("Check now");
+        let unsubscribe = drawn("\u{2715}");
+        assert!(unsubscribe.max.x <= WIDTH, "off screen: {unsubscribe:?}");
+        assert!(
+            name.max.x <= check_now.min.x,
+            "{name:?} under {check_now:?}"
+        );
+        let pointer = name.center();
+
+        narrow_frame(&mut h, 4.0, vec![egui::Event::PointerMoved(pointer)]);
+        let full = format!("Wingfic\n{}", "feathers ".repeat(20).trim_end());
+        let squash = |text: &str| text.replace([' ', '\n'], "");
+        let hovered = (5..12).any(|time| {
+            narrow_frame(&mut h, f64::from(time), Vec::new())
+                .iter()
+                .any(|(text, _)| squash(text) == squash(&full))
+        });
+
+        assert!(hovered, "the full criteria weren't shown on hover");
     }
 }

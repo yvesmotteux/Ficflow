@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 
-use super::search::search_name;
+use super::search::{search_criteria, search_name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SubscriptionKind {
@@ -133,6 +133,13 @@ impl Subscription {
             (SubscriptionTarget::Series { .. }, Some(title)) => format!("Series {title}"),
             (SubscriptionTarget::Search { path }, _) => search_name(path, &self.ticked_names()),
             _ => self.target.label(),
+        }
+    }
+
+    pub fn criteria(&self) -> Vec<String> {
+        match &self.target {
+            SubscriptionTarget::Search { path } => search_criteria(path, &self.ticked_names()),
+            _ => Vec::new(),
         }
     }
 
