@@ -149,6 +149,32 @@ pub enum CreateChoice {
 
 const CLAUSE_ROW_WIDTH: f32 = 540.0;
 
+fn draw_caught_names(ui: &mut egui::Ui, clause: &Clause, known_names: &[String]) {
+    const SHOWN: usize = 3;
+    let caught: Vec<&str> = known_names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| clause.catches_name(name))
+        .collect();
+    if caught.is_empty() {
+        ui.label(egui::RichText::new("Catches no name in your library yet").weak());
+        return;
+    }
+    let mut text = format!(
+        "Catches {} {} in your library: {}",
+        caught.len(),
+        if caught.len() == 1 { "name" } else { "names" },
+        caught[..caught.len().min(SHOWN)].join(", ")
+    );
+    if caught.len() > SHOWN {
+        text.push_str(&format!(" +{} more", caught.len() - SHOWN));
+    }
+    let label = ui.label(egui::RichText::new(text).weak());
+    if caught.len() > SHOWN {
+        label.on_hover_text(caught.join("\n"));
+    }
+}
+
 /// Renders the AND/OR toggle and clause rows shared by the create and
 /// edit-criteria modals.
 fn draw_clause_builder(
@@ -225,6 +251,14 @@ fn draw_clause_builder(
                 remove_index = Some(i);
             }
         });
+        let known_names = match row.field {
+            ClauseFieldKind::Fandom => &distinct_values.fandoms,
+            ClauseFieldKind::Character => &distinct_values.characters,
+            _ => continue,
+        };
+        if let Some(clause) = row.to_clause() {
+            draw_caught_names(ui, &clause, known_names);
+        }
     }
     if let Some(i) = remove_index {
         clauses.remove(i);
