@@ -77,6 +77,9 @@ mod import;
 #[path = "gui/series.rs"]
 mod series;
 
+#[path = "gui/library_title_colors.rs"]
+mod library_title_colors;
+
 #[path = "gui/marked_for_later.rs"]
 mod marked_for_later;
 
