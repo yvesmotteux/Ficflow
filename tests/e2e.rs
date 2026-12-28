@@ -306,6 +306,9 @@ mod tests {
             "tbr",
             "paused",
             "abandoned",
+            "libraryonly",
+            "library-only",
+            "library_only",
         ] {
             let (_, err, status) = run_cli_command(
                 &["status", &fic_id.to_string(), alias],

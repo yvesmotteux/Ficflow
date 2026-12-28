@@ -352,7 +352,8 @@ fn draw_account(
         ui.label(
             RichText::new(
                 "Checked once a day while Ficflow is open. To stop a fic from coming back, \
-                remove it from Marked for Later on AO3; deleting it here isn't enough.",
+                remove it from Marked for Later on AO3 or set it to Library Only here; \
+                deleting it here isn't enough.",
             )
             .weak()
             .italics(),

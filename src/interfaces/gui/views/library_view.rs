@@ -820,6 +820,8 @@ fn status_palette(status: &ReadingStatus, dark_mode: bool) -> StatusPalette {
         (ReadingStatus::Paused, false) => ((254, 243, 199), (180, 83, 9)),
         (ReadingStatus::Abandoned, true) => ((45, 20, 20), (239, 68, 68)),
         (ReadingStatus::Abandoned, false) => ((254, 226, 226), (185, 28, 28)),
+        (ReadingStatus::LibraryOnly, true) => ((30, 35, 42), (148, 163, 184)),
+        (ReadingStatus::LibraryOnly, false) => ((241, 245, 249), (71, 85, 105)),
     };
     StatusPalette {
         fill: Color32::from_rgb(fill.0, fill.1, fill.2),
