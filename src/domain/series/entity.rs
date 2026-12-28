@@ -14,6 +14,7 @@ pub struct Series {
     pub complete: bool,
     pub bookmarks: u32,
     pub last_checked_date: DateTime<Utc>,
+    pub hidden_by_user: bool,
     pub works: Vec<SeriesWork>,
 }
 

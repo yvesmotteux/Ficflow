@@ -91,6 +91,7 @@ pub fn row_to_series(row: &Row) -> Result<Series, rusqlite::Error> {
         complete: row.get("complete")?,
         bookmarks: row.get("bookmarks")?,
         last_checked_date: timestamp(row, "last_checked_date")?,
+        hidden_by_user: row.get("hidden_by_user")?,
         works: Vec::new(),
     })
 }

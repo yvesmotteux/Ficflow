@@ -35,6 +35,7 @@ fn series(id: u64, works: Vec<SeriesWork>) -> Series {
         complete: false,
         bookmarks: 2,
         last_checked_date: Utc::now(),
+        hidden_by_user: false,
         works,
     }
 }
@@ -79,6 +80,33 @@ fn a_series_lives_as_long_as_one_of_its_fics() {
     repo.save_series(&series(10, vec![work(1, 1), work(2, 2), work(3, 3)]))
         .unwrap();
     assert_eq!(repo.get_series(10).unwrap().works.len(), 3);
+}
+
+#[test]
+fn a_hidden_series_stays_hidden_through_refreshes_and_being_added_again() {
+    let (conn, _path, _temp_dir) = fixtures::given_test_database();
+    let repo = SqliteRepository::new(&conn);
+    let fic = fic_in(1, 10, 1);
+    let fetched = series(10, vec![work(1, 1), work(2, 2)]);
+    repo.save_fanfiction(&fic).unwrap();
+    repo.save_series(&fetched).unwrap();
+    assert!(!repo.get_series(10).unwrap().hidden_by_user);
+
+    repo.set_series_hidden(10, true).unwrap();
+    repo.save_series(&fetched).unwrap();
+    assert!(repo.get_series(10).unwrap().hidden_by_user);
+
+    repo.delete_fanfiction(1).unwrap();
+    assert!(matches!(
+        repo.set_series_hidden(10, false),
+        Err(FicflowError::SeriesNotFound { series_id: 10 })
+    ));
+    repo.save_fanfiction(&fic).unwrap();
+    repo.save_series(&fetched).unwrap();
+    assert!(repo.list_series().unwrap()[0].hidden_by_user);
+
+    repo.set_series_hidden(10, false).unwrap();
+    assert!(!repo.get_series(10).unwrap().hidden_by_user);
 }
 
 #[test]
