@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
+    use egui::PointerButton;
     use ficflow::domain::fanfiction::ReadingStatus;
     use ficflow::domain::series::{Series, SeriesOps, SeriesWork};
     use ficflow::infrastructure::persistence::repository::SqliteRepository;
@@ -325,5 +326,73 @@ mod tests {
         let first = h.app.fics().iter().find(|f| f.id == 1).unwrap();
         let labels: Vec<(u64, u32)> = first.series.iter().map(|s| (s.id, s.part)).collect();
         assert_eq!(labels, vec![(10, 1), (20, 1)]);
+    }
+
+    const HIDE_10: &str = "Hide series \u{201C}Series 10\u{201D}";
+    const SHOW_10: &str = "Show series \u{201C}Series 10\u{201D}";
+    const HIDE_20: &str = "Hide series \u{201C}Series 20\u{201D}";
+
+    #[test]
+    fn right_clicking_hides_a_series_but_never_its_fics_and_shows_it_back() {
+        let mut h = given_library_with_series();
+        let everything = h.app.library_rows();
+        h.app.select_row(Group(10));
+
+        h.click_text("Series 10 (3/4)", PointerButton::Secondary);
+        h.click_text(HIDE_10, PointerButton::Primary);
+
+        let without_series_10 = vec![Group(20), Fic(1), Fic(5), Fic(2), Fic(3), Fic(4)];
+        assert_eq!(h.app.library_rows(), without_series_10);
+        assert_eq!(h.app.selection(), &Selection::None);
+        h.restart(vec!["http://127.0.0.1:1".into()]);
+        h.app.set_sort(ColumnKey::Title, SortDirection::Ascending);
+        h.step();
+        assert_eq!(h.app.library_rows(), without_series_10);
+
+        h.click_text("Fic 2", PointerButton::Secondary);
+        h.click_text(SHOW_10, PointerButton::Primary);
+        assert_eq!(h.app.library_rows(), everything);
+
+        h.click_text("3/4 \u{00B7} Part 3", PointerButton::Secondary);
+        h.click_text(HIDE_10, PointerButton::Primary);
+        assert_eq!(h.app.library_rows(), without_series_10);
+    }
+
+    #[test]
+    fn a_fic_in_two_series_offers_each_of_them() {
+        let mut h = given_library_with_series();
+        h.app.set_series_hidden(10, true).unwrap();
+        h.step();
+
+        h.click_text("1/2 \u{00B7} Fic 1", PointerButton::Secondary);
+        assert!(h.find_text(SHOW_10).is_some());
+        h.click_text(HIDE_20, PointerButton::Primary);
+
+        let plain: Vec<RowKey> = (1..=5).map(Fic).collect();
+        assert_eq!(h.app.library_rows(), plain);
+        assert_eq!(h.app.visible_ids(), vec![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn searching_the_title_of_a_hidden_series_finds_its_fics() {
+        let mut h = given_library_with_series();
+        h.app.set_series_hidden(10, true).unwrap();
+
+        h.app.set_search("series 10");
+
+        assert_eq!(h.app.library_rows(), vec![Fic(1), Fic(2), Fic(3)]);
+    }
+
+    #[test]
+    fn hiding_a_series_is_not_offered_without_series_or_grouping() {
+        let mut h = given_library_with_series();
+        h.step();
+        h.click_text("Fic 4", PointerButton::Secondary);
+        assert!(h.find_text(HIDE_10).is_none());
+
+        h.app.set_group_series(false);
+        h.step();
+        h.click_text("Fic 2", PointerButton::Secondary);
+        assert!(h.find_text(HIDE_10).is_none());
     }
 }

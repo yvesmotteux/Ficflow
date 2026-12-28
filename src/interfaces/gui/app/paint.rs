@@ -468,6 +468,9 @@ impl FicflowApp {
         if let Some((series_id, collapsed)) = table_outcome.collapse {
             self.set_series_collapsed(series_id, collapsed);
         }
+        if let Some((series_id, hidden)) = table_outcome.set_series_hidden {
+            let _ = self.set_series_hidden(series_id, hidden);
+        }
     }
     pub(super) fn drain_worker_events(&mut self) {
         let completions = self.task_executor.take_completions();

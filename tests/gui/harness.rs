@@ -325,6 +325,44 @@ impl GuiHarness {
         let _ = self.run(raw_input);
     }
 
+    pub fn find_text(&mut self, text: &str) -> Option<egui::Pos2> {
+        fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        let output = self.step_output();
+        output.shapes.iter().find_map(|s| find(&s.shape, text))
+    }
+
+    pub fn click_text(&mut self, text: &str, button: egui::PointerButton) {
+        let pos = self
+            .find_text(text)
+            .unwrap_or_else(|| panic!("{text:?} is not on screen"));
+        let _ = self.run(egui::RawInput {
+            max_texture_side: Some(8192),
+            events: vec![egui::Event::PointerMoved(pos)],
+            ..Default::default()
+        });
+        for pressed in [true, false] {
+            let _ = self.run(egui::RawInput {
+                max_texture_side: Some(8192),
+                events: vec![egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                }],
+                ..Default::default()
+            });
+        }
+        self.step_n(2);
+    }
+
     pub fn step_n(&mut self, n: usize) {
         for _ in 0..n {
             self.step();

@@ -30,6 +30,7 @@ use crate::application::{
     pin_shelf::pin_shelf,
     remove_from_shelf,
     rename_shelf::rename_shelf,
+    set_series_hidden::set_series_hidden,
     subscribe::subscribe,
     unpin_shelf::unpin_shelf,
     update_chapters, update_note, update_rating, update_read_count, update_status,
@@ -545,6 +546,25 @@ impl FicflowApp {
             self.config.collapsed_series.push(series_id);
         }
         self.save_config();
+    }
+
+    pub fn set_series_hidden(&mut self, series_id: u64, hidden: bool) -> Result<(), FicflowError> {
+        let repo = SqliteRepository::new(&self.connection);
+        if let Err(err) = set_series_hidden(&repo, series_id, hidden) {
+            self.toasts
+                .error(format!("Couldn't update the series: {err}"));
+            return Err(err);
+        }
+        self.cache.reload_fics(&self.connection);
+        let row_disappeared = hidden
+            && matches!(*self.selection.current(),
+                Selection::Series(id)
+                | Selection::Missing { series_id: id, .. }
+                | Selection::Hidden { series_id: id, .. } if id == series_id);
+        if row_disappeared {
+            self.clear_selection();
+        }
+        Ok(())
     }
 
     pub fn library_rows(&self) -> Vec<RowKey> {

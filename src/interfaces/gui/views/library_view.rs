@@ -42,6 +42,7 @@ pub struct TableOutcome {
     pub column_reorder: Option<(ColumnKey, ColumnKey, bool)>,
     pub column_removed: Option<ColumnKey>,
     pub collapse: Option<(u64, bool)>,
+    pub set_series_hidden: Option<(u64, bool)>,
 }
 
 /// Filtered + sorted row indices and natural column widths, kept in egui
@@ -185,6 +186,7 @@ pub fn draw(ui: &mut Ui, state: LibraryViewState<'_>) -> TableOutcome {
             cells: &cells,
             rows: &memo.rows,
             keys: &keys,
+            group_series,
         },
         sort,
         visible_columns,
@@ -205,6 +207,7 @@ struct TableRows<'a> {
     cells: &'a Cells<'a>,
     rows: &'a [LibraryRow],
     keys: &'a [RowKey],
+    group_series: bool,
 }
 
 /// All fic ids that pass the current view filter + search query, in sort order.
@@ -359,6 +362,28 @@ fn build_table(
                     });
                 }
                 let resp = row.response();
+                let row_series = if table.group_series {
+                    series_of_row(table.cells, library_row)
+                } else {
+                    Vec::new()
+                };
+                if !row_series.is_empty() {
+                    resp.context_menu(|ui| {
+                        for series in row_series {
+                            let verb = if series.hidden_by_user {
+                                "Show"
+                            } else {
+                                "Hide"
+                            };
+                            let label = format!("{verb} series \u{201C}{}\u{201D}", series.title);
+                            if ui.button(label).clicked() {
+                                outcome.set_series_hidden =
+                                    Some((series.id, !series.hidden_by_user));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
                 if resp.clicked() {
                     let on_arrow = arrow
                         .zip(resp.interact_pointer_pos())
@@ -396,6 +421,19 @@ fn build_table(
             });
         });
     outcome
+}
+
+fn series_of_row<'a>(cells: &Cells<'a>, row: LibraryRow) -> Vec<&'a Series> {
+    match row {
+        LibraryRow::Series { series, .. }
+        | LibraryRow::Missing { series, .. }
+        | LibraryRow::Hidden { series, .. } => vec![&cells.series[series]],
+        LibraryRow::Fic { fic, .. } => cells.fics[fic]
+            .series
+            .iter()
+            .filter_map(|part_of| cells.series.iter().find(|s| s.id == part_of.id))
+            .collect(),
+    }
 }
 
 enum Arrow {
