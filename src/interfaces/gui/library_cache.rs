@@ -7,14 +7,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rusqlite::Connection;
 
 use crate::application::{
-    count_fics_per_shelf::count_fics_per_shelf, list_fics::list_fics, list_inbox::list_inbox,
-    list_series::list_series, list_shelf_fics::list_shelf_fics, list_shelves::list_shelves,
+    count_fics_per_shelf::count_fics_per_shelf, list_fic_ids_per_shelf::list_fic_ids_per_shelf,
+    list_fics::list_fics, list_inbox::list_inbox, list_series::list_series,
+    list_shelf_fics::list_shelf_fics, list_shelves::list_shelves,
     list_shelves_for_fic::list_shelves_for_fic, list_subscriptions::list_subscriptions,
 };
 use crate::domain::fanfiction::Fanfiction;
 use crate::domain::inbox::InboxMessage;
 use crate::domain::series::Series;
-use crate::domain::shelf::{Shelf, ShelfKind};
+use crate::domain::shelf::{Shelf, ShelfFicIds, ShelfKind, resolve_auto_shelves};
 use crate::domain::subscription::Subscription;
 use crate::error::FicflowError;
 use crate::infrastructure::SqliteRepository;
@@ -38,7 +39,8 @@ pub struct LibraryCache {
     /// Live-computed membership for every auto-shelf, keyed by shelf id.
     /// Never backed by `fic_shelf` rows — recomputed from `fics`/`shelves`
     /// on every mutation, same as `shelf_counts`.
-    pub auto_shelf_members: HashMap<u64, HashSet<u64>>,
+    pub auto_shelf_members: ShelfFicIds,
+    filed_fic_ids: ShelfFicIds,
     /// Changes on every change to `fics` or `shelf_members`, so per-frame
     /// views can tell whether derived data needs recomputing. Drawn from a
     /// process-wide counter so two caches never share a value.
@@ -50,7 +52,9 @@ impl LibraryCache {
     pub fn load(connection: &Connection) -> Self {
         let fics = load_fics_inner(connection);
         let shelves = load_shelves_inner(connection);
-        let auto_shelf_members = compute_auto_shelf_members(&fics, &shelves);
+        let filed_fic_ids = load_filed_fic_ids_inner(connection);
+        let auto_shelf_members =
+            resolve_auto_shelves(&fics, &shelves, &filed_fic_ids, ShelfFicIds::new());
         let mut shelf_counts = count_fics_per_shelf_inner(connection);
         overlay_auto_shelf_counts(&mut shelf_counts, &auto_shelf_members);
         Self {
@@ -63,6 +67,7 @@ impl LibraryCache {
             inbox: load_inbox_inner(connection),
             subscriptions: load_subscriptions_inner(connection),
             auto_shelf_members,
+            filed_fic_ids,
             generation: next_generation(),
             distinct_values: None,
         }
@@ -102,6 +107,7 @@ impl LibraryCache {
     pub fn reload_fics(&mut self, connection: &Connection) {
         self.fics = load_fics_inner(connection);
         self.series = load_series_inner(connection);
+        self.filed_fic_ids = load_filed_fic_ids_inner(connection);
         self.refresh_auto_shelf_members();
     }
 
@@ -119,18 +125,41 @@ impl LibraryCache {
 
     pub fn reload_shelves(&mut self, connection: &Connection) {
         self.shelves = load_shelves_inner(connection);
+        self.filed_fic_ids = load_filed_fic_ids_inner(connection);
         self.refresh_auto_shelf_members();
     }
 
     /// Pure — recomputes `auto_shelf_members` (and the counts derived
-    /// from it) from `self.fics`/`self.shelves`. Called after every
-    /// mutation of either, never per-frame. Overlaying counts here too
+    /// from it) from `fics`/`shelves`/`filed_fic_ids`. Called after every
+    /// mutation of any of them, never per-frame. Overlaying counts here too
     /// (not only in `refresh_shelf_counts`) matters because call sites
     /// like `replace_fic` (e.g. a status change) update membership
     /// without going through `refresh_shelf_counts`.
     pub fn refresh_auto_shelf_members(&mut self) {
+        self.auto_shelf_members.clear();
+        self.resolve_missing_auto_shelves();
+    }
+
+    fn refresh_filed_fics(&mut self, connection: &Connection) {
+        self.filed_fic_ids = load_filed_fic_ids_inner(connection);
+        for shelf in &self.shelves {
+            if let ShelfKind::Auto(criteria) = &shelf.kind
+                && criteria.source_shelf_ids().next().is_some()
+            {
+                self.auto_shelf_members.remove(&shelf.id);
+            }
+        }
+        self.resolve_missing_auto_shelves();
+    }
+
+    fn resolve_missing_auto_shelves(&mut self) {
         self.generation = next_generation();
-        self.auto_shelf_members = compute_auto_shelf_members(&self.fics, &self.shelves);
+        self.auto_shelf_members = resolve_auto_shelves(
+            &self.fics,
+            &self.shelves,
+            &self.filed_fic_ids,
+            std::mem::take(&mut self.auto_shelf_members),
+        );
         overlay_auto_shelf_counts(&mut self.shelf_counts, &self.auto_shelf_members);
     }
 
@@ -223,6 +252,7 @@ impl LibraryCache {
         if let Err(e) = self.refresh_selection_shelf_ids(connection, selection) {
             refresh_errors.push(e);
         }
+        self.refresh_filed_fics(connection);
         self.refresh_shelf_counts(connection);
         if matches!(view, View::Shelf(_))
             && let Err(e) = self.refresh_shelf_members(connection, view)
@@ -233,28 +263,9 @@ impl LibraryCache {
     }
 }
 
-fn compute_auto_shelf_members(
-    fics: &[Fanfiction],
-    shelves: &[Shelf],
-) -> HashMap<u64, HashSet<u64>> {
-    shelves
-        .iter()
-        .filter_map(|s| match &s.kind {
-            ShelfKind::Auto(criteria) => Some((
-                s.id,
-                fics.iter()
-                    .filter(|f| criteria.matches(f))
-                    .map(|f| f.id)
-                    .collect(),
-            )),
-            ShelfKind::Normal => None,
-        })
-        .collect()
-}
-
 fn overlay_auto_shelf_counts(
     shelf_counts: &mut HashMap<u64, usize>,
-    auto_shelf_members: &HashMap<u64, HashSet<u64>>,
+    auto_shelf_members: &ShelfFicIds,
 ) {
     for (id, members) in auto_shelf_members {
         shelf_counts.insert(*id, members.len());
@@ -316,6 +327,14 @@ fn load_shelves_inner(connection: &Connection) -> Vec<Shelf> {
 fn count_fics_per_shelf_inner(connection: &Connection) -> HashMap<u64, usize> {
     let repo = SqliteRepository::new(connection);
     count_fics_per_shelf(&repo).unwrap_or_default()
+}
+
+fn load_filed_fic_ids_inner(connection: &Connection) -> ShelfFicIds {
+    let repo = SqliteRepository::new(connection);
+    list_fic_ids_per_shelf(&repo).unwrap_or_else(|err| {
+        log::error!("Failed to load shelf contents: {}", err);
+        ShelfFicIds::new()
+    })
 }
 
 fn next_generation() -> u64 {

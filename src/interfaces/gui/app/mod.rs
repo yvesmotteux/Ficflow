@@ -1077,6 +1077,8 @@ impl FicflowApp {
         self.cache.reload_subscriptions(&self.connection);
         if self.current_view == View::Shelf(shelf_id) {
             self.open_view(View::AllFics);
+        } else {
+            self.refresh_shelf_members();
         }
         Ok(())
     }

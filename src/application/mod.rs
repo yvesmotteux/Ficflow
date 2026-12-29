@@ -36,6 +36,7 @@ pub mod delete_shelf;
 pub mod delete_subscription;
 pub mod get_fic;
 pub mod import_fics;
+pub mod list_fic_ids_per_shelf;
 pub mod list_fics;
 pub mod list_inbox;
 pub mod list_series;

@@ -935,4 +935,96 @@ mod tests {
         );
         assert_eq!(list_shelf_fics(&repo, shelf_id).unwrap().len(), 3);
     }
+
+    fn based_on(sources: &[u64]) -> AutoShelfCriteria {
+        AutoShelfCriteria {
+            logic: ClauseLogic::Or,
+            clauses: sources.iter().map(|id| Clause::Shelf(*id)).collect(),
+        }
+    }
+
+    fn shelf_fic_ids(repo: &SqliteRepository, shelf_id: u64) -> Vec<u64> {
+        let mut ids: Vec<u64> = list_shelf_fics(repo, shelf_id)
+            .unwrap()
+            .into_iter()
+            .map(|fic| fic.id)
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn auto_shelf_cannot_be_saved_when_it_would_be_based_on_itself() {
+        let (conn, _td) = setup_test_db();
+        let repo = SqliteRepository::new(&conn);
+        let source = repo.create_shelf("Source", None).unwrap().id;
+        let auto = |name, sources: &[u64]| {
+            repo.upsert_auto_shelf(None, name, None, based_on(sources))
+                .unwrap()
+                .id
+        };
+        let first = auto("First", &[source]);
+        let second = auto("Second", &[first]);
+        let third = auto("Third", &[second]);
+
+        for looping in [first, second, third] {
+            let err = repo
+                .upsert_auto_shelf(Some(first), "First", None, based_on(&[source, looping]))
+                .unwrap_err();
+            assert!(matches!(err, FicflowError::InvalidInput(_)), "{err:?}");
+        }
+        assert_eq!(
+            repo.get_shelf_by_id(first).unwrap().kind,
+            ShelfKind::Auto(based_on(&[source]))
+        );
+        repo.upsert_auto_shelf(Some(third), "Third", None, based_on(&[first, source]))
+            .unwrap();
+    }
+
+    #[test]
+    fn loops_already_in_the_library_do_not_hang_and_only_their_own_rules_match_nothing() {
+        let (conn, _td) = setup_test_db();
+        let repo = SqliteRepository::new(&conn);
+        for id in 1..=2 {
+            repo.save_fanfiction(&fixtures::given_sample_fanfiction(id, &format!("Fic {id}")))
+                .unwrap();
+        }
+        let parent = repo.create_shelf("Parent", None).unwrap().id;
+        let child = repo.create_shelf("Child", Some(parent)).unwrap().id;
+        repo.add_fic_to_shelf(1, parent).unwrap();
+        repo.add_fic_to_shelf(2, child).unwrap();
+        let auto = |name, sources: &[u64]| {
+            repo.upsert_auto_shelf(None, name, None, based_on(sources))
+                .unwrap()
+                .id
+        };
+        let first = auto("First", &[child]);
+        let second = auto("Second", &[first]);
+        let outside = auto("Outside", &[second, first]);
+        let nested = auto("Nested", &[parent]);
+        repo.move_shelf(nested, Some(parent)).unwrap();
+        assert_eq!(shelf_fic_ids(&repo, nested), vec![1, 2]);
+
+        conn.execute(
+            "UPDATE shelf SET auto_criteria = ?2 WHERE id = ?1",
+            rusqlite::params![
+                first,
+                serde_json::to_string(&based_on(&[first, second, child])).unwrap()
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE shelf SET parent_shelf_id = ?2 WHERE id = ?1",
+            rusqlite::params![parent, child],
+        )
+        .unwrap();
+
+        assert_eq!(shelf_fic_ids(&repo, first), vec![1, 2]);
+        assert!(shelf_fic_ids(&repo, second).is_empty());
+        assert_eq!(shelf_fic_ids(&repo, outside), vec![1, 2]);
+        assert_eq!(shelf_fic_ids(&repo, nested), vec![1, 2]);
+        assert_eq!(shelf_fic_ids(&repo, parent), vec![1, 2]);
+        assert_eq!(repo.count_fics_in_shelf(child).unwrap(), 2);
+        assert_eq!(repo.count_fics_per_shelf().unwrap()[&parent], 2);
+    }
 }

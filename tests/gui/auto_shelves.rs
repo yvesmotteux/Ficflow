@@ -5,7 +5,7 @@ mod tests {
     use egui::PointerButton::{Primary, Secondary};
     use ficflow::domain::fanfiction::ReadingStatus;
     use ficflow::domain::shelf::ShelfOps;
-    use ficflow::domain::shelf::{AutoShelfCriteria, Clause, ClauseLogic};
+    use ficflow::domain::shelf::{AutoShelfCriteria, Clause, ClauseLogic, ShelfKind};
     use ficflow::infrastructure::SqliteRepository;
     use ficflow::interfaces::gui::View;
 
@@ -294,5 +294,139 @@ mod tests {
         h.click_text("Create", Primary);
         let shelf_id = h.app.shelves()[0].id;
         assert_eq!(h.app.shelf_count(shelf_id), 1);
+    }
+
+    fn shelf_named(h: &GuiHarness, name: &str) -> u64 {
+        let shelf = h.app.shelves().iter().find(|s| s.name == name);
+        shelf.unwrap_or_else(|| panic!("no shelf {name:?}")).id
+    }
+
+    fn all_of(clauses: Vec<Clause>) -> AutoShelfCriteria {
+        AutoShelfCriteria {
+            logic: ClauseLogic::And,
+            clauses,
+        }
+    }
+
+    #[test]
+    fn auto_shelf_based_on_a_shelf_follows_it_until_it_is_deleted() {
+        let (conn, db_path, td) = fixtures::given_test_database();
+        for id in 1..=3 {
+            let mut fic = fixtures::given_sample_fanfiction(id, &format!("Fic {id}"));
+            if id != 3 {
+                fic.reading_status = ReadingStatus::Read;
+            }
+            fixtures::when_fanfiction_added_to_db(&conn, &fic).unwrap();
+        }
+        let repo = SqliteRepository::new(&conn);
+        let favourites = repo.create_shelf("Favourites", None).unwrap().id;
+        let comfort = repo.create_shelf("Comfort", Some(favourites)).unwrap().id;
+        repo.add_fic_to_shelf(1, comfort).unwrap();
+        repo.add_fic_to_shelf(3, favourites).unwrap();
+        let mut h = GuiHarness::with_db(vec!["http://127.0.0.1:1".into()], conn, db_path, td);
+        h.app
+            .upsert_auto_shelf(
+                None,
+                "Done",
+                all_of(vec![Clause::Status(ReadingStatus::Read)]),
+            )
+            .unwrap();
+        let done = shelf_named(&h, "Done");
+        h.step_n(2);
+
+        h.click_text("Done", Secondary);
+        h.click_text("Edit criteria", Primary);
+        h.click_text("+ Add clause", Primary);
+        h.click_text("Tag", Primary);
+        let editor = h.click_text("Shelf", Primary);
+        assert_shows(&editor, "Choose a shelf");
+        let list = h.click_text("Choose a shelf", Primary);
+        assert_shows(&list, "Favourites \u{203A} Comfort");
+        let editor = h.click_text("Favourites \u{203A} Comfort", Primary);
+        assert_shows(&editor, "1 fanfiction in this shelf");
+        h.click_text("Favourites \u{203A} Comfort", Primary);
+        let editor = h.click_text("Favourites", Primary);
+        assert_shows(&editor, "2 fanfictions in this shelf");
+        h.click_text("Save", Primary);
+        assert_eq!(h.app.shelf_count(done), 1);
+
+        h.app
+            .upsert_auto_shelf(None, "Chained", all_of(vec![Clause::Shelf(done)]))
+            .unwrap();
+        let chained = shelf_named(&h, "Chained");
+        h.app.open_view(View::Shelf(chained));
+        assert_eq!(h.app.visible_ids(), vec![1]);
+
+        h.app.bulk_add_to_shelf(&[2], comfort);
+        assert_eq!(h.app.shelf_count(done), 2);
+        assert_eq!(h.app.shelf_count(chained), 2);
+        assert_eq!(h.app.visible_ids().len(), 2);
+        h.app.remove_fic_from_shelf(1, comfort).unwrap();
+        assert_eq!(h.app.shelf_count(chained), 1);
+        assert_eq!(h.app.visible_ids(), vec![2]);
+
+        h.app.move_shelf(comfort, None).unwrap();
+        assert_eq!(h.app.shelf_count(chained), 0);
+        assert!(h.app.visible_ids().is_empty());
+        h.app.move_shelf(comfort, Some(favourites)).unwrap();
+        h.app.rename_shelf(favourites, "Best").unwrap();
+        assert_eq!(h.app.visible_ids(), vec![2]);
+
+        h.app.delete_shelf(favourites).unwrap();
+        assert_eq!(h.app.shelf_count(done), 0);
+        assert_eq!(h.app.shelf_count(chained), 0);
+        assert!(h.app.visible_ids().is_empty());
+
+        h.click_text("Done", Secondary);
+        let editor = h.click_text("Edit criteria", Primary);
+        assert_shows(&editor, "Deleted shelf");
+        assert_shows(
+            &editor,
+            "This shelf was deleted, so this rule matches nothing",
+        );
+        h.click_text("Save", Primary);
+        assert_eq!(h.app.shelf_count(done), 0);
+        assert_eq!(
+            h.app.shelves().iter().find(|s| s.id == done).unwrap().kind,
+            ShelfKind::Auto(all_of(vec![
+                Clause::Status(ReadingStatus::Read),
+                Clause::Shelf(favourites),
+            ]))
+        );
+    }
+
+    #[test]
+    fn shelf_picker_leaves_out_every_shelf_that_would_make_a_loop() {
+        let (conn, db_path, td) = fixtures::given_test_database();
+        let repo = SqliteRepository::new(&conn);
+        let source = repo.create_shelf("Source", None).unwrap().id;
+        let auto = |name, clause| {
+            repo.upsert_auto_shelf(None, name, None, all_of(vec![clause]))
+                .unwrap()
+                .id
+        };
+        let first = auto("First", Clause::Shelf(source));
+        let second = auto("Second", Clause::Shelf(first));
+        auto("Third", Clause::Shelf(second));
+        auto("Unrelated", Clause::Status(ReadingStatus::Read));
+        let mut h = GuiHarness::with_db(vec!["http://127.0.0.1:1".into()], conn, db_path, td);
+        h.step_n(2);
+
+        h.click_text("First", Secondary);
+        h.click_text("Edit criteria", Primary);
+        let list = h.click_text("Source", Primary);
+        assert_shows(&list, "\u{2699} Unrelated");
+        for looping in ["First", "Second", "Third"] {
+            let looping = format!("\u{2699} {looping}");
+            assert!(!list.contains(&looping), "{looping} is offered: {list:?}");
+        }
+        h.click_text("\u{2699} Unrelated", Primary);
+        h.click_text("Save", Primary);
+
+        h.click_text("Third", Secondary);
+        h.click_text("Edit criteria", Primary);
+        let list = h.click_text("\u{2699} Second", Primary);
+        assert_shows(&list, "\u{2699} First");
+        assert!(!list.contains(&"\u{2699} Third".to_string()));
     }
 }

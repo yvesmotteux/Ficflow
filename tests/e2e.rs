@@ -187,6 +187,61 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn test_shelf_show_follows_the_shelf_an_auto_shelf_is_based_on() -> Result<(), Box<dyn Error>> {
+        let test_db = setup_test_db();
+        let db_path = &test_db.db_path;
+        let repo = SqliteRepository::new(&test_db.conn);
+        for (id, title) in [(1, "Alpha"), (2, "Beta")] {
+            let mut fic = fixtures::given_sample_fanfiction(id, title);
+            if title == "Alpha" {
+                fic.reading_status = ReadingStatus::Read;
+            }
+            repo.save_fanfiction(&fic)?;
+        }
+        let source = repo.create_shelf("Favourites", None)?.id;
+        let sub_shelf = repo.create_shelf("Comfort", Some(source))?.id;
+        let auto = repo
+            .upsert_auto_shelf(
+                None,
+                "Finished favourites",
+                None,
+                AutoShelfCriteria {
+                    logic: ClauseLogic::And,
+                    clauses: vec![Clause::Shelf(source), Clause::Status(ReadingStatus::Read)],
+                },
+            )?
+            .id;
+
+        let run = |args: &[&str]| {
+            let (out, err, status) = run_cli_command(args, db_path, "http://127.0.0.1:1", None);
+            assertions::then_command_succeeded(status, &err, None, None);
+            out
+        };
+        let auto = auto.to_string();
+        let show = || run(&["shelf", "show", &auto]);
+        assert!(!show().contains("Alpha"));
+
+        run(&["shelf", "add", "1", &sub_shelf.to_string()]);
+        run(&["shelf", "add", "2", &source.to_string()]);
+        let shown = show();
+        assert!(shown.contains("Alpha"), "got: {shown}");
+        assert!(!shown.contains("Beta"), "got: {shown}");
+
+        run(&["shelf", "rename", &source.to_string(), "Best"]);
+        assert!(show().contains("Alpha"));
+
+        run(&["shelf", "remove", "1", &sub_shelf.to_string()]);
+        assert!(!show().contains("Alpha"));
+
+        run(&["shelf", "add", "1", &source.to_string()]);
+        assert!(show().contains("Alpha"));
+        repo.delete_shelf(source)?;
+        assert!(!show().contains("Alpha"));
+
+        Ok(())
+    }
+
     /// `wipe` only clears fanfictions; user-curated shelves should
     /// survive. Wipe has no GUI counterpart so the test stays here.
     #[test]

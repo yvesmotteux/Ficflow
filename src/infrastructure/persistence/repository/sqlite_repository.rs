@@ -1,7 +1,9 @@
 use crate::domain::fanfiction::{Fanfiction, FanfictionOps};
 use crate::domain::inbox::{InboxMessage, InboxOps, MessageContent};
 use crate::domain::series::{Series, SeriesOps, SeriesRef, SeriesWork};
-use crate::domain::shelf::{AutoShelfCriteria, MAX_SHELF_DEPTH, Shelf, ShelfKind, ShelfOps};
+use crate::domain::shelf::{
+    AutoShelfCriteria, MAX_SHELF_DEPTH, Shelf, ShelfFicIds, ShelfKind, ShelfOps, is_based_on,
+};
 use crate::domain::subscription::{Subscription, SubscriptionOps, SubscriptionTarget, Watermark};
 use crate::error::FicflowError;
 use crate::infrastructure::persistence::repository::mapping::{
@@ -16,12 +18,30 @@ use rusqlite::{Connection, params};
 const SHELF_COLUMNS: &str =
     "s.id, s.name, s.parent_shelf_id, s.pinned, s.created_at, s.kind, s.auto_criteria";
 
-const SUBTREE_CTE: &str = "WITH RECURSIVE subtree(id, depth) AS ( \
-         SELECT id, 0 FROM shelf WHERE id = ?1 AND deleted_at IS NULL \
+fn subtree_cte() -> String {
+    format!(
+        "WITH RECURSIVE subtree(id, depth) AS ( \
+             SELECT id, 0 FROM shelf WHERE id = ?1 AND deleted_at IS NULL \
+             UNION \
+             SELECT s.id, subtree.depth + 1 FROM shelf s \
+             JOIN subtree ON s.parent_shelf_id = subtree.id \
+             WHERE s.deleted_at IS NULL AND subtree.depth < {MAX_SHELF_DEPTH} \
+         ) "
+    )
+}
+
+const FILED_FICS_CTE: &str = "WITH RECURSIVE anc(ancestor, node) AS ( \
+         SELECT id, id FROM shelf WHERE deleted_at IS NULL \
          UNION \
-         SELECT s.id, subtree.depth + 1 FROM shelf s \
-         JOIN subtree ON s.parent_shelf_id = subtree.id \
+         SELECT anc.ancestor, s.id FROM shelf s \
+         JOIN anc ON s.parent_shelf_id = anc.node \
          WHERE s.deleted_at IS NULL \
+     ), \
+     filed(shelf_id, fic_id) AS ( \
+         SELECT DISTINCT anc.ancestor, fs.fic_id FROM anc \
+         JOIN fic_shelf fs ON fs.shelf_id = anc.node \
+         JOIN fanfiction f ON f.id = fs.fic_id \
+         WHERE f.deleted_at IS NULL \
      ) ";
 
 pub struct SqliteRepository<'a> {
@@ -294,7 +314,7 @@ impl SqliteRepository<'_> {
     fn shelf_subtree(&self, shelf_id: u64) -> Result<Vec<(u64, u32)>, FicflowError> {
         let mut stmt = self
             .conn
-            .prepare(&format!("{SUBTREE_CTE} SELECT id, depth FROM subtree"))?;
+            .prepare(&(subtree_cte() + "SELECT id, depth FROM subtree"))?;
         let rows = stmt.query_map(params![shelf_id], |r| {
             Ok((r.get::<_, u64>(0)?, r.get::<_, u32>(1)?))
         })?;
@@ -379,6 +399,15 @@ impl ShelfOps for SqliteRepository<'_> {
                 if matches!(self.get_shelf_by_id(id)?.kind, ShelfKind::Normal) {
                     return Err(FicflowError::InvalidInput(
                         "shelf is not an auto-shelf".into(),
+                    ));
+                }
+                let shelves = self.list_shelves()?;
+                if criteria
+                    .source_shelf_ids()
+                    .any(|source| is_based_on(&shelves, source, id))
+                {
+                    return Err(FicflowError::InvalidInput(
+                        "an auto-shelf cannot be based on itself".into(),
                     ));
                 }
                 let criteria_json = serde_json::to_string(&criteria)?;
@@ -522,12 +551,13 @@ impl ShelfOps for SqliteRepository<'_> {
         self.ensure_shelf_exists(shelf_id)?;
 
         let mut stmt = self.conn.prepare(&format!(
-            "{SUBTREE_CTE} \
+            "{} \
              SELECT DISTINCT f.* FROM fanfiction f \
              JOIN fic_shelf fs ON fs.fic_id = f.id \
              JOIN subtree ON subtree.id = fs.shelf_id \
              WHERE f.deleted_at IS NULL \
-             ORDER BY f.title"
+             ORDER BY f.title",
+            subtree_cte()
         ))?;
         let rows = stmt.query_map(params![shelf_id], row_to_fanfiction)?;
         let fics = rows.collect::<Result<Vec<_>, _>>()?;
@@ -553,11 +583,12 @@ impl ShelfOps for SqliteRepository<'_> {
 
         let count: i64 = self.conn.query_row(
             &format!(
-                "{SUBTREE_CTE} \
+                "{} \
                  SELECT COUNT(DISTINCT fs.fic_id) FROM fic_shelf fs \
                  JOIN fanfiction f ON f.id = fs.fic_id \
                  JOIN subtree ON subtree.id = fs.shelf_id \
-                 WHERE f.deleted_at IS NULL"
+                 WHERE f.deleted_at IS NULL",
+                subtree_cte()
             ),
             params![shelf_id],
             |row| row.get(0),
@@ -566,20 +597,9 @@ impl ShelfOps for SqliteRepository<'_> {
     }
 
     fn count_fics_per_shelf(&self) -> Result<HashMap<u64, usize>, FicflowError> {
-        let mut stmt = self.conn.prepare(
-            "WITH RECURSIVE anc(ancestor, node) AS ( \
-                 SELECT id, id FROM shelf WHERE deleted_at IS NULL \
-                 UNION \
-                 SELECT anc.ancestor, s.id FROM shelf s \
-                 JOIN anc ON s.parent_shelf_id = anc.node \
-                 WHERE s.deleted_at IS NULL \
-             ) \
-             SELECT anc.ancestor, COUNT(DISTINCT fs.fic_id) FROM anc \
-             JOIN fic_shelf fs ON fs.shelf_id = anc.node \
-             JOIN fanfiction f ON f.id = fs.fic_id \
-             WHERE f.deleted_at IS NULL \
-             GROUP BY anc.ancestor",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "{FILED_FICS_CTE} SELECT shelf_id, COUNT(*) FROM filed GROUP BY shelf_id"
+        ))?;
         let rows = stmt.query_map([], |row| {
             let shelf_id: i64 = row.get(0)?;
             let count: i64 = row.get(1)?;
@@ -587,6 +607,19 @@ impl ShelfOps for SqliteRepository<'_> {
         })?;
         rows.collect::<Result<_, _>>()
             .map_err(FicflowError::Database)
+    }
+
+    fn list_fic_ids_per_shelf(&self) -> Result<ShelfFicIds, FicflowError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "{FILED_FICS_CTE} SELECT shelf_id, fic_id FROM filed"
+        ))?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut fic_ids = ShelfFicIds::new();
+        for row in rows {
+            let (shelf_id, fic_id) = row?;
+            fic_ids.entry(shelf_id).or_default().insert(fic_id);
+        }
+        Ok(fic_ids)
     }
 }
 

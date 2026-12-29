@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use super::auto_criteria::AutoShelfCriteria;
 use super::entity::Shelf;
+use super::membership::ShelfFicIds;
 use crate::domain::fanfiction::Fanfiction;
 use crate::error::FicflowError;
 
@@ -38,4 +39,5 @@ pub trait ShelfOps {
     /// whose subtree holds zero non-deleted fics are absent from the
     /// map (callers default missing keys to 0).
     fn count_fics_per_shelf(&self) -> Result<HashMap<u64, usize>, FicflowError>;
+    fn list_fic_ids_per_shelf(&self) -> Result<ShelfFicIds, FicflowError>;
 }

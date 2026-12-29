@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 use serde::{Deserialize, Serialize};
 
@@ -32,24 +34,42 @@ pub enum Clause {
     CharacterExact(String),
     Author(String),
     Status(ReadingStatus),
+    Shelf(u64),
 }
 
 impl AutoShelfCriteria {
     /// An empty clause list matches no fics, under either AND or OR, so an
     /// auto-shelf never accidentally includes the whole library before its
     /// first clause is added.
-    pub fn matches(&self, fic: &Fanfiction) -> bool {
+    pub fn matches(&self, fic: &Fanfiction, source_fic_ids: &HashMap<u64, &HashSet<u64>>) -> bool {
         if self.clauses.is_empty() {
             return false;
         }
+        // Comparing names is by far the slowest check, so it goes last.
+        let (quick, by_name) = (
+            self.clauses.iter().filter(|c| !c.compares_names()),
+            self.clauses.iter().filter(|c| c.compares_names()),
+        );
+        let mut clauses = quick.chain(by_name);
         match self.logic {
-            ClauseLogic::And => self.clauses.iter().all(|c| c.matches(fic)),
-            ClauseLogic::Or => self.clauses.iter().any(|c| c.matches(fic)),
+            ClauseLogic::And => clauses.all(|c| c.matches(fic, source_fic_ids)),
+            ClauseLogic::Or => clauses.any(|c| c.matches(fic, source_fic_ids)),
         }
+    }
+
+    pub fn source_shelf_ids(&self) -> impl Iterator<Item = u64> {
+        self.clauses.iter().filter_map(|clause| match clause {
+            Clause::Shelf(id) => Some(*id),
+            _ => None,
+        })
     }
 }
 
 impl Clause {
+    fn compares_names(&self) -> bool {
+        !matches!(self, Clause::Status(_) | Clause::Shelf(_))
+    }
+
     pub fn catches_name(&self, name: &str) -> bool {
         match self {
             Clause::Fandom(v) | Clause::Character(v) => {
@@ -60,13 +80,18 @@ impl Clause {
             | Clause::Relationship(v)
             | Clause::CharacterExact(v)
             | Clause::Author(v) => name.eq_ignore_ascii_case(v),
-            Clause::Status(_) => false,
+            Clause::Status(_) | Clause::Shelf(_) => false,
         }
     }
 
-    fn matches(&self, fic: &Fanfiction) -> bool {
+    fn matches(&self, fic: &Fanfiction, source_fic_ids: &HashMap<u64, &HashSet<u64>>) -> bool {
         let names = match self {
             Clause::Status(status) => return fic.reading_status == *status,
+            Clause::Shelf(id) => {
+                return source_fic_ids
+                    .get(id)
+                    .is_some_and(|fic_ids| fic_ids.contains(&fic.id));
+            }
             Clause::Tag(_) => fic.tags.as_deref(),
             Clause::Fandom(_) | Clause::FandomExact(_) => Some(fic.fandoms.as_slice()),
             Clause::Relationship(_) => fic.relationships.as_deref(),
