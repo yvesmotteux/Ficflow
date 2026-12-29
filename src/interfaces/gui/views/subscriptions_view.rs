@@ -1,20 +1,27 @@
 use chrono::Utc;
 use egui::{Align, Label, Layout, RichText, ScrollArea, Sides, TextStyle, Ui};
 
+use crate::domain::shelf::Shelf;
 use crate::domain::subscription::Subscription;
 
 use super::super::format::relative_time;
+use super::super::widgets::shelf_picker::shelf_picker;
 
 pub enum Outcome {
     None,
     New,
     CheckNow(u64),
     Delete(u64),
+    SetShelf {
+        subscription_id: u64,
+        shelf_id: Option<u64>,
+    },
 }
 
 pub fn draw(
     ui: &mut Ui,
     subscriptions: &[Subscription],
+    shelves: &[Shelf],
     checking: impl Fn(u64) -> bool,
 ) -> Outcome {
     let mut outcome = Outcome::None;
@@ -89,6 +96,19 @@ pub fn draw(
                                 .clicked()
                             {
                                 outcome = Outcome::CheckNow(subscription.id);
+                            }
+                            let mut shelf_id = subscription.shelf_id;
+                            shelf_picker(
+                                ui,
+                                ("subscription-shelf", subscription.id),
+                                shelves,
+                                &mut shelf_id,
+                            );
+                            if shelf_id != subscription.shelf_id {
+                                outcome = Outcome::SetShelf {
+                                    subscription_id: subscription.id,
+                                    shelf_id,
+                                };
                             }
                         },
                     );

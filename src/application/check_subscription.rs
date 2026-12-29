@@ -1,11 +1,14 @@
 use chrono::{DateTime, Utc};
 
+use super::add_fic::add_fanfiction;
 use super::import_fics::{ImportPlan, is_in_library};
 use super::sync_series::sync_series;
 use crate::domain::fanfiction::{Fanfiction, FanfictionFetcher, FanfictionOps, WorkList};
 use crate::domain::inbox::{InboxMessage, InboxOps, MessageContent};
 use crate::domain::series::SeriesOps;
-use crate::domain::subscription::{Subscription, SubscriptionOps, SubscriptionTarget, Watermark};
+use crate::domain::subscription::{
+    FoundBy, Subscription, SubscriptionOps, SubscriptionTarget, Watermark,
+};
 use crate::error::FicflowError;
 
 pub fn mark_subscription_checked(
@@ -27,6 +30,30 @@ pub fn announce_from_subscription(
         fandoms: fic.fandoms.clone(),
         subscription: subscription.to_string(),
     })
+}
+
+pub enum AddedFind {
+    New(Fanfiction),
+    AlreadyInLibrary(Fanfiction),
+}
+
+pub fn add_find(
+    fetcher: &dyn FanfictionFetcher,
+    fanfiction_ops: &dyn FanfictionOps,
+    series_ops: &dyn SeriesOps,
+    subscription_ops: &dyn SubscriptionOps,
+    found_by: FoundBy,
+    fic_id: u64,
+) -> Result<AddedFind, FicflowError> {
+    let added = match add_fanfiction(fetcher, fanfiction_ops, series_ops, fic_id) {
+        Ok(fic) => AddedFind::New(fic),
+        Err(FicflowError::AlreadyExists { .. }) => {
+            AddedFind::AlreadyInLibrary(fanfiction_ops.get_fanfiction_by_id(fic_id)?)
+        }
+        Err(err) => return Err(err),
+    };
+    record_find(subscription_ops, found_by, fic_id);
+    Ok(added)
 }
 
 pub fn plan_subscription_check(
@@ -87,12 +114,7 @@ pub fn plan_subscription_check(
         .copied()
         .filter(|id| since.is_none_or(|watermark| is_newer(watermark, *id, &list)))
         .collect();
-    let mut new_ids = Vec::new();
-    for id in &candidates {
-        if !is_in_library(fanfiction_ops, *id)? && !fanfiction_ops.was_deleted(*id)? {
-            new_ids.push(*id);
-        }
-    }
+    let (new_ids, in_library) = split_candidates(fanfiction_ops, &candidates)?;
     if limit.is_some_and(|limit| new_ids.len() > limit) {
         if first {
             save(next)?;
@@ -101,9 +123,49 @@ pub fn plan_subscription_check(
             count: Some(new_ids.len()),
         });
     }
+    shelve_known_fics(subscription_ops, subscription_id, &in_library);
     save(next)?;
     let already = candidates.len() - new_ids.len();
     Ok(ImportPlan::Add { new_ids, already })
+}
+
+fn split_candidates(
+    fanfiction_ops: &dyn FanfictionOps,
+    candidates: &[u64],
+) -> Result<(Vec<u64>, Vec<u64>), FicflowError> {
+    let mut new_ids = Vec::new();
+    let mut in_library = Vec::new();
+    for id in candidates {
+        if is_in_library(fanfiction_ops, *id)? {
+            in_library.push(*id);
+        } else if !fanfiction_ops.was_deleted(*id)? {
+            new_ids.push(*id);
+        }
+    }
+    Ok((new_ids, in_library))
+}
+
+fn shelve_known_fics(
+    subscription_ops: &dyn SubscriptionOps,
+    subscription_id: u64,
+    fic_ids: &[u64],
+) {
+    let Ok(subscription) = subscription_ops.get_subscription(subscription_id) else {
+        return;
+    };
+    for fic_id in fic_ids {
+        match subscription_ops.has_found(subscription_id, *fic_id) {
+            Ok(true) => {}
+            Ok(false) => record_find(subscription_ops, subscription.found_by(), *fic_id),
+            Err(err) => log::warn!("couldn't look up a subscription's earlier finds: {err}"),
+        }
+    }
+}
+
+fn record_find(subscription_ops: &dyn SubscriptionOps, found_by: FoundBy, fic_id: u64) {
+    if let Err(err) = subscription_ops.record_find(found_by, fic_id) {
+        log::warn!("couldn't shelve fic {fic_id} for its subscription: {err}");
+    }
 }
 
 fn remember_ticked_names(
@@ -141,12 +203,7 @@ fn plan_series_check(
         .copied()
         .filter(|id| seen.is_none_or(|watermark| !watermark.ids.contains(id)))
         .collect();
-    let mut new_ids = Vec::new();
-    for id in &candidates {
-        if !is_in_library(fanfiction_ops, *id)? && !fanfiction_ops.was_deleted(*id)? {
-            new_ids.push(*id);
-        }
-    }
+    let (new_ids, in_library) = split_candidates(fanfiction_ops, &candidates)?;
     let watermark = Watermark {
         day: today(),
         ids: parts,
@@ -159,6 +216,7 @@ fn plan_series_check(
             count: Some(new_ids.len()),
         });
     }
+    shelve_known_fics(subscription_ops, subscription_id, &in_library);
     subscription_ops.set_subscription_watermark(subscription_id, &watermark)?;
     let already = candidates.len() - new_ids.len();
     Ok(ImportPlan::Add { new_ids, already })

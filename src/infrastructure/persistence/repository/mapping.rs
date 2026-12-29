@@ -144,6 +144,7 @@ pub fn row_to_subscription(row: &Row) -> Result<Subscription, rusqlite::Error> {
         last_checked_at: optional_timestamp(row, "last_checked_at")?,
         watermark,
         title: row.get("title")?,
+        shelf_id: row.get("shelf_id")?,
     })
 }
 

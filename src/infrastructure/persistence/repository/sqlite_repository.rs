@@ -409,6 +409,10 @@ impl ShelfOps for SqliteRepository<'_> {
              WHERE parent_shelf_id = ?1 AND deleted_at IS NULL",
             params![shelf_id],
         )?;
+        self.conn.execute(
+            "UPDATE subscription SET shelf_id = NULL WHERE shelf_id = ?1",
+            params![shelf_id],
+        )?;
         Ok(())
     }
 
@@ -491,6 +495,10 @@ impl ShelfOps for SqliteRepository<'_> {
             "INSERT OR IGNORE INTO fic_shelf (fic_id, shelf_id, added_at) VALUES (?1, ?2, ?3)",
             params![fic_id, shelf_id, added_at],
         )?;
+        self.conn.execute(
+            "DELETE FROM shelf_removal WHERE fic_id = ?1 AND shelf_id = ?2",
+            params![fic_id, shelf_id],
+        )?;
         Ok(())
     }
 
@@ -498,6 +506,11 @@ impl ShelfOps for SqliteRepository<'_> {
         self.ensure_fanfiction_exists(fic_id)?;
         self.reject_auto(shelf_id, "cannot remove fics from an auto-shelf")?;
 
+        self.conn.execute(
+            "INSERT OR IGNORE INTO shelf_removal (shelf_id, fic_id) \
+             SELECT shelf_id, fic_id FROM fic_shelf WHERE fic_id = ?1 AND shelf_id = ?2",
+            params![fic_id, shelf_id],
+        )?;
         self.conn.execute(
             "DELETE FROM fic_shelf WHERE fic_id = ?1 AND shelf_id = ?2",
             params![fic_id, shelf_id],
@@ -774,6 +787,7 @@ impl SubscriptionOps for SqliteRepository<'_> {
             last_checked_at: None,
             watermark: None,
             title: None,
+            shelf_id: None,
         })
     }
 
@@ -845,6 +859,53 @@ impl SubscriptionOps for SqliteRepository<'_> {
                 serde_json::to_string(&watermark.ids)?
             ],
         )?;
+        Ok(())
+    }
+
+    fn set_subscription_shelf(
+        &self,
+        subscription_id: u64,
+        shelf_id: Option<u64>,
+    ) -> Result<(), FicflowError> {
+        if let Some(shelf_id) = shelf_id {
+            self.reject_auto(shelf_id, "a subscription cannot fill an auto-shelf")?;
+        }
+        self.conn.execute(
+            "UPDATE subscription SET shelf_id = ?2 WHERE id = ?1",
+            params![subscription_id, shelf_id],
+        )?;
+        Ok(())
+    }
+
+    fn has_found(&self, subscription_id: u64, fic_id: u64) -> Result<bool, FicflowError> {
+        let found = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM subscription_find \
+             WHERE subscription_id = ?1 AND fic_id = ?2)",
+            params![subscription_id, fic_id],
+            |r| r.get(0),
+        )?;
+        Ok(found)
+    }
+
+    fn record_find(
+        &self,
+        found_by: crate::domain::subscription::FoundBy,
+        fic_id: u64,
+    ) -> Result<(), FicflowError> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO fic_shelf (fic_id, shelf_id, added_at) \
+             SELECT ?1, s.id, ?3 FROM shelf s \
+             WHERE s.id = ?2 AND s.deleted_at IS NULL AND s.kind = 'normal' \
+             AND NOT EXISTS (SELECT 1 FROM shelf_removal WHERE shelf_id = s.id AND fic_id = ?1)",
+            params![fic_id, found_by.shelf_id, Utc::now().to_rfc3339()],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO subscription_find (subscription_id, fic_id) \
+             SELECT id, ?2 FROM subscription WHERE id = ?1",
+            params![found_by.subscription_id, fic_id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 }

@@ -12,14 +12,23 @@ enum ModalAction {
     CreateShelf(String),
     SwitchToAutoShelf,
     UpsertAutoShelf(AutoShelfSubmit),
-    RenameShelf { shelf_id: u64, new_name: String },
+    RenameShelf {
+        shelf_id: u64,
+        new_name: String,
+    },
     DeleteShelf(u64),
     DeleteFics(Vec<u64>),
-    RemoveFicsFromShelf { ids: Vec<u64>, shelf_id: u64 },
+    RemoveFicsFromShelf {
+        ids: Vec<u64>,
+        shelf_id: u64,
+    },
     AddFic(AddRequest),
     RestoreBackup(PathBuf),
     ClearInbox,
-    Subscribe(SubscriptionTarget),
+    Subscribe {
+        target: SubscriptionTarget,
+        shelf_id: Option<u64>,
+    },
     Unsubscribe(u64),
     Quit,
 }
@@ -111,8 +120,8 @@ impl FicflowApp {
                 |()| ModalAction::ClearInbox,
             ),
             ActiveModal::NewSubscription(state) => on_submit(
-                subscription_modals::draw_new(ctx, state),
-                ModalAction::Subscribe,
+                subscription_modals::draw_new(ctx, state, &self.cache.shelves),
+                |(target, shelf_id)| ModalAction::Subscribe { target, shelf_id },
             ),
             ActiveModal::DeleteSubscription(id) => {
                 let id = *id;
@@ -163,7 +172,7 @@ impl FicflowApp {
                     self.toasts.error(err.to_string());
                 }
             }
-            ModalAction::Subscribe(target) => self.subscribe_to(target),
+            ModalAction::Subscribe { target, shelf_id } => self.subscribe_to(target, shelf_id),
             ModalAction::Unsubscribe(id) => self.unsubscribe(id),
             ModalAction::Quit => {
                 self.confirm_quit();
