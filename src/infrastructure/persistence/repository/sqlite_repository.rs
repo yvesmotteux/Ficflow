@@ -16,13 +16,17 @@ use rusqlite::{Connection, params};
 const SHELF_COLUMNS: &str =
     "s.id, s.name, s.parent_shelf_id, s.pinned, s.created_at, s.kind, s.auto_criteria";
 
-const SUBTREE_CTE: &str = "WITH RECURSIVE subtree(id, depth) AS ( \
-         SELECT id, 0 FROM shelf WHERE id = ?1 AND deleted_at IS NULL \
-         UNION \
-         SELECT s.id, subtree.depth + 1 FROM shelf s \
-         JOIN subtree ON s.parent_shelf_id = subtree.id \
-         WHERE s.deleted_at IS NULL \
-     ) ";
+fn subtree_cte() -> String {
+    format!(
+        "WITH RECURSIVE subtree(id, depth) AS ( \
+             SELECT id, 0 FROM shelf WHERE id = ?1 AND deleted_at IS NULL \
+             UNION \
+             SELECT s.id, subtree.depth + 1 FROM shelf s \
+             JOIN subtree ON s.parent_shelf_id = subtree.id \
+             WHERE s.deleted_at IS NULL AND subtree.depth < {MAX_SHELF_DEPTH} \
+         ) "
+    )
+}
 
 pub struct SqliteRepository<'a> {
     conn: &'a Connection,
@@ -294,7 +298,7 @@ impl SqliteRepository<'_> {
     fn shelf_subtree(&self, shelf_id: u64) -> Result<Vec<(u64, u32)>, FicflowError> {
         let mut stmt = self
             .conn
-            .prepare(&format!("{SUBTREE_CTE} SELECT id, depth FROM subtree"))?;
+            .prepare(&(subtree_cte() + "SELECT id, depth FROM subtree"))?;
         let rows = stmt.query_map(params![shelf_id], |r| {
             Ok((r.get::<_, u64>(0)?, r.get::<_, u32>(1)?))
         })?;
@@ -509,12 +513,13 @@ impl ShelfOps for SqliteRepository<'_> {
         self.ensure_shelf_exists(shelf_id)?;
 
         let mut stmt = self.conn.prepare(&format!(
-            "{SUBTREE_CTE} \
+            "{} \
              SELECT DISTINCT f.* FROM fanfiction f \
              JOIN fic_shelf fs ON fs.fic_id = f.id \
              JOIN subtree ON subtree.id = fs.shelf_id \
              WHERE f.deleted_at IS NULL \
-             ORDER BY f.title"
+             ORDER BY f.title",
+            subtree_cte()
         ))?;
         let rows = stmt.query_map(params![shelf_id], row_to_fanfiction)?;
         let fics = rows.collect::<Result<Vec<_>, _>>()?;
@@ -540,11 +545,12 @@ impl ShelfOps for SqliteRepository<'_> {
 
         let count: i64 = self.conn.query_row(
             &format!(
-                "{SUBTREE_CTE} \
+                "{} \
                  SELECT COUNT(DISTINCT fs.fic_id) FROM fic_shelf fs \
                  JOIN fanfiction f ON f.id = fs.fic_id \
                  JOIN subtree ON subtree.id = fs.shelf_id \
-                 WHERE f.deleted_at IS NULL"
+                 WHERE f.deleted_at IS NULL",
+                subtree_cte()
             ),
             params![shelf_id],
             |row| row.get(0),
