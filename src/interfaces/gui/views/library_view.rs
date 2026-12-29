@@ -731,12 +731,17 @@ fn render_cell(
     let mut text = RichText::new(row_text(cells, row, column));
     let mut removed = false;
     match row {
-        LibraryRow::Series { .. } => text = text.strong(),
+        LibraryRow::Series { .. } if column == ColumnKey::Title => {
+            text = text.color(theme::series_text(ui.visuals()))
+        }
+        LibraryRow::Series { .. } => {}
         LibraryRow::Missing { .. } | LibraryRow::Hidden { .. } => text = text.italics().weak(),
         LibraryRow::Fic { fic, .. } => {
             removed = column == ColumnKey::Title && cells.fics[fic].removed_from_ao3;
             if removed {
                 text = text.color(theme::error(ui.visuals()));
+            } else if column == ColumnKey::Title {
+                text = text.strong();
             }
         }
     }
