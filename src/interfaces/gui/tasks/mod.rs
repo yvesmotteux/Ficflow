@@ -17,6 +17,7 @@ use chrono::{DateTime, Utc};
 
 use crate::application::background_refresh::RefreshSchedule;
 use crate::domain::inbox::InboxMessage;
+use crate::domain::subscription::FoundBy;
 use crate::interfaces::utils::url_parser::Ao3List;
 
 pub use worker::FetcherSetup;
@@ -25,12 +26,24 @@ pub const IMPORT_LIMIT: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskKind {
-    Add { input: String, import: Option<u64> },
-    Import { source: ImportSource },
-    Refresh { fic_id: u64 },
-    RefreshSeries { series_id: u64 },
+    Add {
+        input: String,
+        import: Option<u64>,
+        found_by: Option<FoundBy>,
+    },
+    Import {
+        source: ImportSource,
+    },
+    Refresh {
+        fic_id: u64,
+    },
+    RefreshSeries {
+        series_id: u64,
+    },
     BackgroundCheck,
-    EpubBackup { fic_id: u64 },
+    EpubBackup {
+        fic_id: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +95,7 @@ pub(super) enum WorkerCommand {
     AddFic {
         task_id: u64,
         input: String,
+        found_by: Option<FoundBy>,
     },
     Import {
         task_id: u64,
@@ -201,10 +215,15 @@ impl TaskExecutor {
     }
 
     pub fn enqueue_add(&self, input: String) {
+        self.send_add(input, None);
+    }
+
+    fn send_add(&self, input: String, found_by: Option<FoundBy>) {
         let task_id = self.push_task(
             TaskKind::Add {
                 input: input.clone(),
                 import: None,
+                found_by,
             },
             input.clone(),
         );
@@ -216,7 +235,11 @@ impl TaskExecutor {
         // Ao3Fetcher::new errored, logged at thread start). Either way
         // there's nothing we can do here; the task stays Running and
         // the user sees a stuck spinner — acceptable trade-off.
-        let _ = self.sender.send(WorkerCommand::AddFic { task_id, input });
+        let _ = self.sender.send(WorkerCommand::AddFic {
+            task_id,
+            input,
+            found_by,
+        });
     }
 
     pub fn enqueue_import(&self, source: ImportSource) {
@@ -393,7 +416,9 @@ impl TaskExecutor {
             return;
         };
         match failed.kind {
-            TaskKind::Add { input, .. } => self.enqueue_add(input),
+            TaskKind::Add {
+                input, found_by, ..
+            } => self.send_add(input, found_by),
             TaskKind::Import {
                 source: ImportSource::Sync(list),
             } => self.enqueue_sync(list),

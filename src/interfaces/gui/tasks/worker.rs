@@ -12,7 +12,9 @@ use crate::application::add_fic::add_fanfiction;
 use crate::application::background_refresh::{BackgroundRefresher, FailureReport, RefreshSchedule};
 use crate::application::backup_epub::backup_epub;
 use crate::application::check_series_updates::check_series_updates;
-use crate::application::check_subscription::{announce_from_subscription, plan_subscription_check};
+use crate::application::check_subscription::{
+    AddedFind, add_find, announce_from_subscription, plan_subscription_check,
+};
 use crate::application::check_updates::check_fic_updates;
 use crate::application::import_fics::{ImportFrom, ImportPlan, plan_import};
 use crate::application::list_fics::list_fics;
@@ -20,7 +22,7 @@ use crate::application::list_series::list_series;
 use crate::application::list_subscriptions::list_subscriptions;
 use crate::domain::fanfiction::{Fanfiction, FanfictionFetcher};
 use crate::domain::inbox::MessageContent;
-use crate::domain::subscription::SubscriptionTarget;
+use crate::domain::subscription::{FoundBy, Subscription, SubscriptionTarget};
 use crate::error::FicflowError;
 use crate::infrastructure::SqliteRepository;
 use crate::infrastructure::external::ao3::ao3_client::DEFAULT_MIN_REQUEST_GAP;
@@ -48,6 +50,7 @@ struct QueuedAdd {
     task_id: u64,
     fic_id: u64,
     import: u64,
+    found_by: Option<FoundBy>,
 }
 
 struct ImportProgress {
@@ -124,13 +127,23 @@ pub fn run(
         // would leave this task stuck on Running and drop every later
         // command.
         match cmd {
-            WorkerCommand::AddFic { task_id, input } => {
-                let outcome =
-                    catch_unwind(AssertUnwindSafe(|| process_add(&fetcher, &repo, &input)))
-                        .unwrap_or_else(|payload| Err(panic_to_error(payload)));
-                let added = outcome.as_ref().ok().cloned();
-                if let Some(title) = record(&shared, task_id, outcome.map(|fic| fic.title)) {
-                    lock(&shared.recent_completions).push(title);
+            WorkerCommand::AddFic {
+                task_id,
+                input,
+                found_by,
+            } => {
+                let outcome = catch_unwind(AssertUnwindSafe(|| {
+                    let fic_id = extract_ao3_id(&input).map_err(FicflowError::InvalidInput)?;
+                    process_add(&fetcher, &repo, fic_id, found_by)
+                }))
+                .unwrap_or_else(|payload| Err(panic_to_error(payload)));
+                let added = newly_added(&outcome);
+                if let Some(title) = record(&shared, task_id, outcome.map(title_of)) {
+                    if added.is_some() {
+                        lock(&shared.recent_completions).push(title);
+                    } else {
+                        shared.library_changed.store(true, Ordering::Relaxed);
+                    }
                 }
                 if let Some(fic) = added {
                     backup_if_enabled(&fetcher, &epubs, &shared, &fic);
@@ -157,13 +170,16 @@ pub fn run(
                     plan_import(&fetcher, &repo, from, limit)
                 }))
                 .unwrap_or_else(|payload| Err(panic_to_error(payload)));
-                let label = match &source {
+                let subscription = match &source {
                     ImportSource::Subscription { id, .. } => list_subscriptions(&repo)
                         .ok()
-                        .and_then(|all| all.into_iter().find(|s| s.id == *id))
-                        .map_or_else(|| source.label(), |s| s.label()),
-                    _ => source.label(),
+                        .and_then(|all| all.into_iter().find(|s| s.id == *id)),
+                    _ => None,
                 };
+                let label = subscription
+                    .as_ref()
+                    .map_or_else(|| source.label(), Subscription::label);
+                let found_by = subscription.as_ref().map(Subscription::found_by);
                 if matches!(source, ImportSource::Subscription { .. }) && outcome.is_ok() {
                     shared.library_changed.store(true, Ordering::Relaxed);
                 }
@@ -199,6 +215,7 @@ pub fn run(
                                     TaskKind::Add {
                                         input: fic_id.to_string(),
                                         import: Some(task_id),
+                                        found_by,
                                     },
                                     fic_id.to_string(),
                                     TaskStatus::Running,
@@ -207,6 +224,7 @@ pub fn run(
                                     task_id: child,
                                     fic_id,
                                     import: task_id,
+                                    found_by,
                                 });
                             }
                             publish_progress(&shared, task_id, &progress);
@@ -284,12 +302,13 @@ fn run_queued_add(
         return;
     }
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        add_fanfiction(fetcher, repo, repo, add.fic_id)
+        process_add(fetcher, repo, add.fic_id, add.found_by)
     }))
     .unwrap_or_else(|payload| Err(panic_to_error(payload)));
-    let fic = outcome.as_ref().ok().cloned();
-    let added = record(shared, add.task_id, outcome.map(|fic| fic.title)).is_some();
-    if added {
+    let fic = newly_added(&outcome);
+    let already = fic.is_none() && outcome.is_ok();
+    let done = record(shared, add.task_id, outcome.map(title_of)).is_some();
+    if done {
         shared.library_changed.store(true, Ordering::Relaxed);
     }
     let Some(progress) = imports.get_mut(&add.import) else {
@@ -304,7 +323,10 @@ fn run_queued_add(
             announce_new_work(repo, shared, &fic, &progress.label);
         }
     }
-    if added {
+    if already {
+        progress.already += 1;
+        progress.total -= 1;
+    } else if done {
         progress.added += 1;
     } else {
         progress.failed += 1;
@@ -610,8 +632,24 @@ fn backup_if_enabled(
 fn process_add(
     fetcher: &Ao3Fetcher,
     repo: &SqliteRepository<'_>,
-    input: &str,
-) -> Result<Fanfiction, FicflowError> {
-    let fic_id = extract_ao3_id(input).map_err(FicflowError::InvalidInput)?;
-    add_fanfiction(fetcher, repo, repo, fic_id)
+    fic_id: u64,
+    found_by: Option<FoundBy>,
+) -> Result<AddedFind, FicflowError> {
+    match found_by {
+        Some(found_by) => add_find(fetcher, repo, repo, repo, found_by, fic_id),
+        None => add_fanfiction(fetcher, repo, repo, fic_id).map(AddedFind::New),
+    }
+}
+
+fn newly_added(outcome: &Result<AddedFind, FicflowError>) -> Option<Fanfiction> {
+    match outcome {
+        Ok(AddedFind::New(fic)) => Some(fic.clone()),
+        _ => None,
+    }
+}
+
+fn title_of(added: AddedFind) -> String {
+    match added {
+        AddedFind::New(fic) | AddedFind::AlreadyInLibrary(fic) => fic.title,
+    }
 }
