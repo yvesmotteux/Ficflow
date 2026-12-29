@@ -325,6 +325,51 @@ impl GuiHarness {
         let _ = self.run(raw_input);
     }
 
+    pub fn click_text(&mut self, text: &str, button: egui::PointerButton) -> Vec<String> {
+        let texts = self.step_until_settled();
+        let pos = texts
+            .iter()
+            .rev()
+            .find(|(shown, _)| shown == text)
+            .unwrap_or_else(|| panic!("{text:?} is not on screen: {texts:?}"))
+            .1
+            .center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        for event in [egui::Event::PointerMoved(pos), press(true), press(false)] {
+            let _ = self.run(egui::RawInput {
+                max_texture_side: Some(8192),
+                events: vec![event],
+                ..Default::default()
+            });
+        }
+        self.step_until_settled()
+            .into_iter()
+            .map(|(shown, _)| shown)
+            .collect()
+    }
+
+    fn step_until_settled(&mut self) -> Vec<(String, egui::Rect)> {
+        const MAX_FRAMES: usize = 60;
+        let mut texts = Vec::new();
+        for _ in 0..MAX_FRAMES {
+            let out = self.step_output();
+            texts.clear();
+            for clipped in &out.shapes {
+                collect_texts(&clipped.shape, clipped.clip_rect, &mut texts);
+            }
+            let root = &out.viewport_output[&egui::ViewportId::ROOT];
+            if !root.repaint_delay.is_zero() {
+                break;
+            }
+        }
+        texts
+    }
+
     pub fn step_n(&mut self, n: usize) {
         for _ in 0..n {
             self.step();
@@ -351,5 +396,22 @@ impl GuiHarness {
             std::thread::sleep(Duration::from_millis(15));
         }
         false
+    }
+}
+
+fn collect_texts(shape: &egui::Shape, clip: egui::Rect, texts: &mut Vec<(String, egui::Rect)>) {
+    match shape {
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect_texts(shape, clip, texts);
+            }
+        }
+        egui::Shape::Text(text) => {
+            let rect = text.visual_bounding_rect();
+            if clip.contains(rect.center()) {
+                texts.push((text.galley.text().to_string(), rect));
+            }
+        }
+        _ => {}
     }
 }

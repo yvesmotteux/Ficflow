@@ -26,6 +26,7 @@ env_logger = "0.11"
 thiserror = "2.0.18"
 keyring = "4.2.0"
 rpassword = "7.5.5"
+icu_normalizer = { version = "2.2.0", default-features = false, features = ["compiled_data"] }
 
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "wayland", "x11", "persistence", "links", "clipboard"] }
 egui = { version = "0.37", features = ["default_fonts", "monochrome_emoji_fonts"] }

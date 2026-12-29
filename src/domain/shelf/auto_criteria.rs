@@ -1,3 +1,4 @@
+use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::fanfiction::{Fanfiction, ReadingStatus};
@@ -25,8 +26,10 @@ pub enum ClauseLogic {
 pub enum Clause {
     Tag(String),
     Fandom(String),
+    FandomExact(String),
     Relationship(String),
     Character(String),
+    CharacterExact(String),
     Author(String),
     Status(ReadingStatus),
 }
@@ -47,21 +50,70 @@ impl AutoShelfCriteria {
 }
 
 impl Clause {
-    fn matches(&self, fic: &Fanfiction) -> bool {
+    pub fn catches_name(&self, name: &str) -> bool {
         match self {
-            Clause::Tag(v) => contains_ci(fic.tags.as_deref(), v),
-            Clause::Fandom(v) => contains_ci(Some(&fic.fandoms), v),
-            Clause::Relationship(v) => contains_ci(fic.relationships.as_deref(), v),
-            Clause::Character(v) => contains_ci(fic.characters.as_deref(), v),
-            Clause::Author(v) => contains_ci(Some(&fic.authors), v),
-            Clause::Status(status) => fic.reading_status == *status,
+            Clause::Fandom(v) | Clause::Character(v) => {
+                name.eq_ignore_ascii_case(v) || contains_words(name, v)
+            }
+            Clause::Tag(v)
+            | Clause::FandomExact(v)
+            | Clause::Relationship(v)
+            | Clause::CharacterExact(v)
+            | Clause::Author(v) => name.eq_ignore_ascii_case(v),
+            Clause::Status(_) => false,
         }
+    }
+
+    fn matches(&self, fic: &Fanfiction) -> bool {
+        let names = match self {
+            Clause::Status(status) => return fic.reading_status == *status,
+            Clause::Tag(_) => fic.tags.as_deref(),
+            Clause::Fandom(_) | Clause::FandomExact(_) => Some(fic.fandoms.as_slice()),
+            Clause::Relationship(_) => fic.relationships.as_deref(),
+            Clause::Character(_) | Clause::CharacterExact(_) => fic.characters.as_deref(),
+            Clause::Author(_) => Some(fic.authors.as_slice()),
+        };
+        names
+            .unwrap_or_default()
+            .iter()
+            .any(|name| self.catches_name(name))
     }
 }
 
-fn contains_ci(values: Option<&[String]>, needle: &str) -> bool {
-    values
-        .unwrap_or(&[])
-        .iter()
-        .any(|v| v.eq_ignore_ascii_case(needle))
+fn contains_words(name: &str, wanted: &str) -> bool {
+    let wanted = words(wanted);
+    !wanted.is_empty() && words(name).windows(wanted.len()).any(|w| w == wanted)
+}
+
+fn words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    for c in without_accents(text).chars() {
+        if c.is_lowercase() || c.is_numeric() {
+            current.push(c);
+            continue;
+        }
+        if !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+        // Scripts without letter case, like Chinese, rarely put spaces
+        // between words, so each character counts as a word.
+        if c.is_alphabetic() {
+            words.push(c.to_string());
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+fn without_accents(text: &str) -> String {
+    let base_letters = DecomposingNormalizerBorrowed::new_nfd()
+        .normalize_iter(text.to_lowercase().chars())
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .collect::<String>();
+    ComposingNormalizerBorrowed::new_nfc()
+        .normalize(&base_letters)
+        .into_owned()
 }

@@ -6,8 +6,9 @@ use crate::common::fixtures;
 
 #[cfg(test)]
 mod tests {
-    use ficflow::domain::fanfiction::FanfictionOps;
-    use ficflow::domain::shelf::ShelfOps;
+    use ficflow::application::list_shelf_fics::list_shelf_fics;
+    use ficflow::domain::fanfiction::{Fanfiction, FanfictionOps};
+    use ficflow::domain::shelf::{AutoShelfCriteria, Clause, ClauseLogic, ShelfKind, ShelfOps};
     use ficflow::error::FicflowError;
     use ficflow::infrastructure::persistence::database::migration::run_migrations;
     use ficflow::infrastructure::persistence::repository::SqliteRepository;
@@ -673,5 +674,265 @@ mod tests {
         assert_eq!(counts.get(&parent.id).copied(), Some(2));
         assert_eq!(counts.get(&child.id).copied(), Some(1));
         Ok(())
+    }
+
+    const FANDOMS: [&str; 26] = [
+        "Zootopia",
+        "Zootopia (2016)",
+        "Zootopia (Disney Movies)",
+        "The Hobbit",
+        "The Hobbit - All Media Types",
+        "Lord of the Rings - Fandom",
+        "The Lord of the Rings - All Media Types",
+        "Marvel",
+        "Marvel Cinematic Universe",
+        "The Avengers (Marvel Movies)",
+        "Star Wars - All Media Types",
+        "Star Wars: The Clone Wars (2008)",
+        "Harry Potter - J. K. Rowling",
+        "Supernatural",
+        "Supernatural (TV 2005)",
+        "Supernatural RPF",
+        "方言 | English",
+        "原神 | Genshin Impact (Video Game)",
+        "Pokémon - All Media Types",
+        "Pokemon (Video Games)",
+        "Spider-Man - All Media Types",
+        "A Song of Ice and Fire - George R. R. Martin",
+        "American Idol RPF",
+        "Мастер и Маргарита",
+        "かぐや様",
+        "???",
+    ];
+
+    const CHARACTERS: [&str; 21] = [
+        "Judy",
+        "Judy Hopps",
+        "Judy Hopps (Zootopia)",
+        "Officer Judy Hopps",
+        "Judy Alvarez",
+        "Nick Wilde",
+        "Nick Wilde (Zootopia)",
+        "Nicholas Wilde",
+        "Rey (Star Wars)",
+        "Reyna Avila Ramirez-Arellano",
+        "Grey Worm",
+        "Thor (Marvel)",
+        "Thorin Oakenshield",
+        "Kíli",
+        "Sam Winchester",
+        "Dean Winchester",
+        "Midoriya Izuku | Deku",
+        "Pantalone (Genshin Impact)",
+        "原神富人",
+        "Original Character",
+        "Original Characters",
+    ];
+
+    fn given_one_fic_per_name(
+        repo: &SqliteRepository,
+        names: &[&str],
+        assign: fn(&mut Fanfiction, String),
+    ) {
+        for (id, name) in (1..).zip(names) {
+            let mut fic = fixtures::given_sample_fanfiction(id, name);
+            assign(&mut fic, name.to_string());
+            repo.save_fanfiction(&fic).unwrap();
+        }
+    }
+
+    fn assert_shelf_catches(repo: &SqliteRepository, clause: Clause, expected: &[&str]) {
+        let criteria = AutoShelfCriteria {
+            logic: ClauseLogic::And,
+            clauses: vec![clause.clone()],
+        };
+        let shelf = repo
+            .upsert_auto_shelf(None, "Auto", None, criteria)
+            .unwrap();
+        let mut caught: Vec<String> = list_shelf_fics(repo, shelf.id)
+            .unwrap()
+            .into_iter()
+            .map(|fic| fic.title)
+            .collect();
+        let mut expected = expected.to_vec();
+        caught.sort();
+        expected.sort();
+        assert_eq!(caught, expected, "{clause:?}");
+    }
+
+    #[test]
+    fn fandom_criteria_catch_whole_words_or_the_exact_name() {
+        let (conn, _td) = setup_test_db();
+        let repo = SqliteRepository::new(&conn);
+        given_one_fic_per_name(&repo, &FANDOMS, |fic, name| fic.fandoms = vec![name]);
+
+        let contains: [(&str, &[&str]); 21] = [
+            (
+                "Zootopia",
+                &["Zootopia", "Zootopia (2016)", "Zootopia (Disney Movies)"],
+            ),
+            ("Zootopia (2016)", &["Zootopia (2016)"]),
+            ("zootopia 2016", &["Zootopia (2016)"]),
+            ("Zoo", &[]),
+            (
+                "The Hobbit",
+                &["The Hobbit", "The Hobbit - All Media Types"],
+            ),
+            (
+                "Lord of the Rings",
+                &[
+                    "Lord of the Rings - Fandom",
+                    "The Lord of the Rings - All Media Types",
+                ],
+            ),
+            (
+                "Marvel",
+                &[
+                    "Marvel",
+                    "Marvel Cinematic Universe",
+                    "The Avengers (Marvel Movies)",
+                ],
+            ),
+            ("Marvel Cinematic Universe", &["Marvel Cinematic Universe"]),
+            (
+                "Star Wars",
+                &[
+                    "Star Wars - All Media Types",
+                    "Star Wars: The Clone Wars (2008)",
+                ],
+            ),
+            ("Harry Potter", &["Harry Potter - J. K. Rowling"]),
+            (
+                "Supernatural",
+                &["Supernatural", "Supernatural (TV 2005)", "Supernatural RPF"],
+            ),
+            ("English", &["方言 | English"]),
+            ("方言", &["方言 | English"]),
+            ("Genshin Impact", &["原神 | Genshin Impact (Video Game)"]),
+            (
+                "Pokemon",
+                &["Pokémon - All Media Types", "Pokemon (Video Games)"],
+            ),
+            ("spider man", &["Spider-Man - All Media Types"]),
+            ("a", &["A Song of Ice and Fire - George R. R. Martin"]),
+            ("МАРГАРИТА", &["Мастер и Маргарита"]),
+            ("かくや", &[]),
+            ("???", &["???"]),
+            ("!!!", &[]),
+        ];
+        for (value, expected) in contains {
+            assert_shelf_catches(&repo, Clause::Fandom(value.into()), expected);
+        }
+
+        let exactly: [(&str, &[&str]); 5] = [
+            ("zootopia", &["Zootopia"]),
+            ("Zootopia (2016)", &["Zootopia (2016)"]),
+            ("Supernatural", &["Supernatural"]),
+            ("Star Wars", &[]),
+            ("Pokemon - All Media Types", &[]),
+        ];
+        for (value, expected) in exactly {
+            assert_shelf_catches(&repo, Clause::FandomExact(value.into()), expected);
+        }
+    }
+
+    #[test]
+    fn character_criteria_catch_whole_words_or_the_exact_name() {
+        let (conn, _td) = setup_test_db();
+        let repo = SqliteRepository::new(&conn);
+        given_one_fic_per_name(&repo, &CHARACTERS, |fic, name| {
+            fic.characters = Some(vec![name])
+        });
+
+        let contains: [(&str, &[&str]); 11] = [
+            (
+                "Judy Hopps",
+                &["Judy Hopps", "Judy Hopps (Zootopia)", "Officer Judy Hopps"],
+            ),
+            (
+                "Judy",
+                &[
+                    "Judy",
+                    "Judy Hopps",
+                    "Judy Hopps (Zootopia)",
+                    "Officer Judy Hopps",
+                    "Judy Alvarez",
+                ],
+            ),
+            ("Nick Wilde", &["Nick Wilde", "Nick Wilde (Zootopia)"]),
+            ("Rey", &["Rey (Star Wars)"]),
+            ("Thor", &["Thor (Marvel)"]),
+            ("Kili", &["Kíli"]),
+            ("Sam Winchester", &["Sam Winchester"]),
+            ("Deku", &["Midoriya Izuku | Deku"]),
+            ("Pantalone", &["Pantalone (Genshin Impact)"]),
+            ("富人", &["原神富人"]),
+            ("Original Character", &["Original Character"]),
+        ];
+        for (value, expected) in contains {
+            assert_shelf_catches(&repo, Clause::Character(value.into()), expected);
+        }
+
+        let exactly: [(&str, &[&str]); 3] = [
+            ("Judy", &["Judy"]),
+            ("nick wilde", &["Nick Wilde"]),
+            ("Kili", &[]),
+        ];
+        for (value, expected) in exactly {
+            assert_shelf_catches(&repo, Clause::CharacterExact(value.into()), expected);
+        }
+    }
+
+    #[test]
+    fn tag_relationship_and_author_criteria_need_the_full_name() {
+        let (conn, _td) = setup_test_db();
+        let repo = SqliteRepository::new(&conn);
+        let mut fic = fixtures::given_sample_fanfiction(1, "Fic");
+        fic.tags = Some(vec!["No Major Character Death".into()]);
+        fic.relationships = Some(vec!["Eustace Bagge & Courage".into()]);
+        fic.authors = vec!["Teo Grey (TeoGrey)".into()];
+        repo.save_fanfiction(&fic).unwrap();
+
+        assert_shelf_catches(&repo, Clause::Tag("Major Character Death".into()), &[]);
+        assert_shelf_catches(
+            &repo,
+            Clause::Relationship("Eustace Bagge/Courage".into()),
+            &[],
+        );
+        assert_shelf_catches(&repo, Clause::Author("TeoGrey".into()), &[]);
+        assert_shelf_catches(
+            &repo,
+            Clause::Tag("no major character death".into()),
+            &["Fic"],
+        );
+    }
+
+    #[test]
+    fn auto_shelves_saved_before_the_choice_existed_load_as_contains() {
+        let (conn, _td) = setup_test_db();
+        let repo = SqliteRepository::new(&conn);
+        given_one_fic_per_name(&repo, &FANDOMS, |fic, name| fic.fandoms = vec![name]);
+        conn.execute(
+            "INSERT INTO shelf (name, created_at, kind, auto_criteria) VALUES (?1, ?2, 'auto', ?3)",
+            (
+                "Old",
+                "2026-07-18T22:34:29+00:00",
+                r#"{"logic":"Or","clauses":[{"Fandom":"Zootopia"},{"Character":"Judy Hopps"}]}"#,
+            ),
+        )
+        .unwrap();
+        let shelf_id = conn.last_insert_rowid() as u64;
+
+        assert_eq!(
+            repo.get_shelf_by_id(shelf_id).unwrap().kind,
+            ShelfKind::Auto(AutoShelfCriteria {
+                logic: ClauseLogic::Or,
+                clauses: vec![
+                    Clause::Fandom("Zootopia".into()),
+                    Clause::Character("Judy Hopps".into()),
+                ],
+            })
+        );
+        assert_eq!(list_shelf_fics(&repo, shelf_id).unwrap().len(), 3);
     }
 }
