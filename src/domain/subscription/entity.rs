@@ -1,4 +1,8 @@
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
+
+use super::search::{search_criteria, search_name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SubscriptionKind {
@@ -89,7 +93,7 @@ impl SubscriptionTarget {
             } => format!("Works by {pseud} ({name})"),
             SubscriptionTarget::Collection { name } => format!("Collection {name}"),
             SubscriptionTarget::Series { id } => format!("Series {id}"),
-            SubscriptionTarget::Search { .. } => "AO3 search".to_string(),
+            SubscriptionTarget::Search { path } => search_name(path, &BTreeMap::new()),
         }
     }
 
@@ -127,9 +131,23 @@ impl Subscription {
     pub fn label(&self) -> String {
         match (&self.target, &self.title) {
             (SubscriptionTarget::Series { .. }, Some(title)) => format!("Series {title}"),
-            (SubscriptionTarget::Search { .. }, Some(title)) => format!("Search: {title}"),
+            (SubscriptionTarget::Search { path }, _) => search_name(path, &self.ticked_names()),
             _ => self.target.label(),
         }
+    }
+
+    pub fn criteria(&self) -> Vec<String> {
+        match &self.target {
+            SubscriptionTarget::Search { path } => search_criteria(path, &self.ticked_names()),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn ticked_names(&self) -> BTreeMap<u64, String> {
+        self.title
+            .as_deref()
+            .and_then(|title| serde_json::from_str(title).ok())
+            .unwrap_or_default()
     }
 }
 

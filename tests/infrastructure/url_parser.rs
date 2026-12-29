@@ -176,9 +176,7 @@ mod import_input {
 
 mod subscriptions {
     use ficflow::domain::subscription::{SubscriptionKind, SubscriptionTarget};
-    use ficflow::interfaces::utils::url_parser::{
-        author_subscription, parse_subscription, search_label,
-    };
+    use ficflow::interfaces::utils::url_parser::{author_subscription, parse_subscription};
 
     fn user(name: &str, pseud: Option<&str>) -> Option<SubscriptionTarget> {
         Some(SubscriptionTarget::User {
@@ -285,21 +283,6 @@ mod subscriptions {
             );
         }
         assert_eq!(parse_subscription("wings", SubscriptionKind::Search), None);
-    }
-
-    #[test]
-    fn a_search_is_named_after_what_it_looks_for() {
-        assert_eq!(
-            search_label(
-                "/works/search?work_search%5Bquery%5D=angel+wings&work_search%5Bfandom_names%5D=Hazbin+Hotel"
-            ),
-            "angel wings \u{00B7} Hazbin Hotel"
-        );
-        assert_eq!(search_label("/tags/Wingfic/works"), "Wingfic");
-        assert_eq!(
-            search_label("/works?work_search%5Bcomplete%5D=T"),
-            "AO3 search"
-        );
     }
 
     #[test]

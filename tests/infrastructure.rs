@@ -19,5 +19,7 @@ mod login_start;
 mod series;
 #[path = "infrastructure/shelf.rs"]
 mod shelf;
+#[path = "infrastructure/subscription_names.rs"]
+mod subscription_names;
 #[path = "infrastructure/url_parser.rs"]
 mod url_parser;

@@ -1,5 +1,5 @@
 use chrono::Utc;
-use egui::{Align, Layout, RichText, ScrollArea, Ui};
+use egui::{Align, Layout, RichText, ScrollArea, Sides, TextStyle, Ui};
 
 use crate::domain::inbox::{InboxMessage, MessageContent};
 
@@ -147,23 +147,27 @@ fn message_row(
     let mut outcome = None;
     let unread_color = ui.visuals().selection.bg_fill;
 
-    ui.horizontal(|ui| {
-        let dot = if message.is_unread() { "\u{25CF}" } else { " " };
-        ui.label(RichText::new(dot).color(unread_color));
-        ui.vertical(|ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(title).strong());
-                ui.label(format!("by {}", authors.join(", ")));
+    let row_height = ui.text_style_height(&TextStyle::Body) * 3.0;
+    Sides::new().height(row_height).shrink_left().wrap().show(
+        ui,
+        |ui| {
+            let dot = if message.is_unread() { "\u{25CF}" } else { " " };
+            ui.label(RichText::new(dot).color(unread_color));
+            ui.vertical(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(title).strong());
+                    ui.label(format!("by {}", authors.join(", ")));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(summary);
+                    ui.label(RichText::new(relative_time(message.created_at, now)).weak());
+                });
+                if !fandoms.is_empty() {
+                    ui.label(RichText::new(fandoms.join(", ")).weak().small());
+                }
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.label(summary);
-                ui.label(RichText::new(relative_time(message.created_at, now)).weak());
-            });
-            if !fandoms.is_empty() {
-                ui.label(RichText::new(fandoms.join(", ")).weak().small());
-            }
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        },
+        |ui| {
             if ui
                 .small_button("\u{2715}")
                 .on_hover_text("Delete message")
@@ -201,7 +205,7 @@ fn message_row(
                     }
                 }
             }
-        });
-    });
+        },
+    );
     outcome
 }

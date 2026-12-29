@@ -206,6 +206,7 @@ impl Ao3Fetcher {
             })?;
             list.total = list.total.or(page.total);
             list.updated.extend(page.updated.iter().copied());
+            list.ticked_names.extend(page.ticked_names.clone());
             for id in &page.ids {
                 if !list.ids.contains(id) {
                     list.ids.push(*id);

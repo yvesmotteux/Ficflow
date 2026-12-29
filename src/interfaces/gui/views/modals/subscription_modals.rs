@@ -3,7 +3,7 @@ use egui::{Context, RichText};
 use super::super::super::theme;
 use super::{ModalOutcome, action_row, show_modal};
 use crate::domain::subscription::{SubscriptionKind, SubscriptionTarget};
-use crate::interfaces::utils::url_parser::{parse_subscription, search_label};
+use crate::interfaces::utils::url_parser::parse_subscription;
 
 pub struct NewSubscriptionState {
     pub input: String,
@@ -50,8 +50,8 @@ pub fn draw_new(
             state.kind = target.kind();
         }
         match &target {
-            Some(SubscriptionTarget::Search { path }) => {
-                ui.label(RichText::new(format!("Search: {}", search_label(path))).weak());
+            Some(target @ SubscriptionTarget::Search { .. }) => {
+                ui.label(RichText::new(target.label()).weak());
                 ui.label(
                     RichText::new(
                         "Broad searches can bring in a lot of works: you'll be asked \

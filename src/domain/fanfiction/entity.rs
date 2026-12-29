@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ pub struct WorkList {
     pub ids: Vec<u64>,
     pub total: Option<usize>,
     pub updated: HashMap<u64, DateTime<Utc>>,
+    pub ticked_names: BTreeMap<u64, String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
