@@ -31,6 +31,7 @@ use crate::application::{
     remove_from_shelf,
     rename_shelf::rename_shelf,
     set_series_hidden::set_series_hidden,
+    set_subscription_shelf::set_subscription_shelf,
     subscribe::subscribe,
     unpin_shelf::unpin_shelf,
     update_chapters, update_note, update_rating, update_read_count, update_status,
@@ -664,7 +665,7 @@ impl FicflowApp {
         &self.cache.subscriptions
     }
 
-    pub fn subscribe_to(&mut self, target: SubscriptionTarget) {
+    pub fn subscribe_to(&mut self, target: SubscriptionTarget, shelf_id: Option<u64>) {
         let title = match &target {
             SubscriptionTarget::Series { id } => self
                 .cache
@@ -674,7 +675,7 @@ impl FicflowApp {
                 .map(|s| s.title.clone()),
             _ => None,
         };
-        match subscribe(&self.repo(), &target, title.as_deref()) {
+        match subscribe(&self.repo(), &target, title.as_deref(), shelf_id) {
             Ok(subscription) => {
                 self.toasts
                     .success(format!("Subscribed to {}", subscription.label()));
@@ -707,6 +708,14 @@ impl FicflowApp {
     pub fn unsubscribe(&mut self, subscription_id: u64) {
         if let Err(err) = delete_subscription(&self.repo(), subscription_id) {
             self.toasts.error(err.to_string());
+        }
+        self.cache.reload_subscriptions(&self.connection);
+    }
+
+    pub fn set_subscription_shelf(&mut self, subscription_id: u64, shelf_id: Option<u64>) {
+        if let Err(err) = set_subscription_shelf(&self.repo(), subscription_id, shelf_id) {
+            self.toasts
+                .error(format!("Couldn't change the shelf: {err}"));
         }
         self.cache.reload_subscriptions(&self.connection);
     }
@@ -762,6 +771,10 @@ impl FicflowApp {
             subscriptions_view::Outcome::Delete(id) => {
                 self.active_modal = ActiveModal::DeleteSubscription(id);
             }
+            subscriptions_view::Outcome::SetShelf {
+                subscription_id,
+                shelf_id,
+            } => self.set_subscription_shelf(subscription_id, shelf_id),
         }
     }
 
@@ -1061,6 +1074,7 @@ impl FicflowApp {
             |repo| delete_shelf::delete_shelf(repo, shelf_id),
             |()| "Shelf deleted".to_string(),
         )?;
+        self.cache.reload_subscriptions(&self.connection);
         if self.current_view == View::Shelf(shelf_id) {
             self.open_view(View::AllFics);
         }
@@ -1258,7 +1272,7 @@ impl FicflowApp {
                 self.active_modal = ActiveModal::AutoShelf(AutoShelfState::prefilled(field, value));
                 return;
             }
-            Outcome::Subscribe(target) => return self.subscribe_to(target),
+            Outcome::Subscribe(target) => return self.subscribe_to(target, None),
         };
         if let Err(err) = result {
             self.toasts.error(format!("Couldn't {}: {}", action, err));

@@ -2,12 +2,15 @@ use egui::{Context, RichText};
 
 use super::super::super::theme;
 use super::{ModalOutcome, action_row, show_modal};
+use crate::domain::shelf::Shelf;
 use crate::domain::subscription::{SubscriptionKind, SubscriptionTarget};
+use crate::interfaces::gui::widgets::shelf_picker::shelf_picker;
 use crate::interfaces::utils::url_parser::parse_subscription;
 
 pub struct NewSubscriptionState {
     pub input: String,
     pub kind: SubscriptionKind,
+    pub shelf_id: Option<u64>,
 }
 
 impl Default for NewSubscriptionState {
@@ -15,6 +18,7 @@ impl Default for NewSubscriptionState {
         Self {
             input: String::new(),
             kind: SubscriptionKind::User,
+            shelf_id: None,
         }
     }
 }
@@ -22,7 +26,8 @@ impl Default for NewSubscriptionState {
 pub fn draw_new(
     ctx: &Context,
     state: &mut NewSubscriptionState,
-) -> ModalOutcome<SubscriptionTarget> {
+    shelves: &[Shelf],
+) -> ModalOutcome<(SubscriptionTarget, Option<u64>)> {
     show_modal(ctx, "New subscription", |ui| {
         ui.horizontal(|ui| {
             for kind in SubscriptionKind::ALL {
@@ -72,9 +77,16 @@ pub fn draw_new(
             }
             None => {}
         }
+        ui.horizontal(|ui| {
+            ui.label("Add new fics to");
+            shelf_picker(ui, "new-subscription-shelf", shelves, &mut state.shelf_id);
+        });
         ui.add_space(6.0);
         action_row(ui, "Subscribe", target.is_some(), Some(&resp), || {
-            target.expect("Subscribe is only enabled with a valid target")
+            (
+                target.expect("Subscribe is only enabled with a valid target"),
+                state.shelf_id,
+            )
         })
     })
 }
@@ -91,7 +103,9 @@ fn kind_name(kind: SubscriptionKind) -> &'static str {
 pub fn draw_delete_confirm(ctx: &Context, label: &str) -> ModalOutcome<()> {
     show_modal(ctx, "Unsubscribe", |ui| {
         ui.label(format!("Unsubscribe from {label}?"));
-        ui.label(RichText::new("Fics it already added stay in your library.").weak());
+        ui.label(
+            RichText::new("Fics it already added stay in your library and on their shelf.").weak(),
+        );
         ui.add_space(6.0);
         action_row(ui, "Unsubscribe", true, None, || ())
     })

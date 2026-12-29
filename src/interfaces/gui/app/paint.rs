@@ -251,7 +251,7 @@ impl FicflowApp {
             SeriesOutcome::None => {}
             SeriesOutcome::Refresh => self.refresh_series(series.id),
             SeriesOutcome::Add(ids) => self.add_series_parts(ids),
-            SeriesOutcome::Subscribe(target) => self.subscribe_to(target),
+            SeriesOutcome::Subscribe(target) => self.subscribe_to(target, None),
         }
     }
 
@@ -339,10 +339,12 @@ impl FicflowApp {
                 }
                 View::Subscriptions => {
                     let executor = &self.task_executor;
-                    subscriptions_outcome =
-                        subscriptions_view::draw(ui, &self.cache.subscriptions, |id| {
-                            executor.is_checking_subscription(id)
-                        });
+                    subscriptions_outcome = subscriptions_view::draw(
+                        ui,
+                        &self.cache.subscriptions,
+                        &self.cache.shelves,
+                        |id| executor.is_checking_subscription(id),
+                    );
                 }
                 View::Tasks => tasks_view::draw(
                     ui,

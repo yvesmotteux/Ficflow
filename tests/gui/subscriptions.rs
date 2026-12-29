@@ -183,7 +183,7 @@ mod tests {
         serve_author(&server);
         let mut h = fresh_harness(&server);
 
-        h.app.subscribe_to(author());
+        h.app.subscribe_to(author(), None);
         assert!(h.wait_for_tasks(2000));
 
         assert_eq!(h.app.fics().len(), 42);
@@ -211,10 +211,10 @@ mod tests {
         given_any_work(&server);
         serve_author(&server);
         let mut h = fresh_harness(&server);
-        h.app.subscribe_to(author());
+        h.app.subscribe_to(author(), None);
         assert!(h.wait_for_tasks(2000));
 
-        h.app.subscribe_to(author());
+        h.app.subscribe_to(author(), None);
         settle(&mut h);
 
         assert_eq!(h.app.subscriptions().len(), 1);
@@ -354,7 +354,7 @@ mod tests {
             pseud: None,
         };
 
-        h.app.subscribe_to(prolific);
+        h.app.subscribe_to(prolific, None);
         assert!(wait_until(&mut h, 400, |h| subscription_task(h)
             .is_some_and(|t| matches!(
                 t.status,
@@ -395,7 +395,7 @@ mod tests {
         given_any_work(&server);
         serve_author(&server);
         let mut h = fresh_harness(&server);
-        h.app.subscribe_to(author());
+        h.app.subscribe_to(author(), None);
         assert!(h.wait_for_tasks(2000));
 
         let id = h.app.subscriptions()[0].id;
@@ -424,7 +424,7 @@ mod tests {
             name: "HP_Yule_Bliss_Parent_Collection".to_string(),
         };
 
-        h.app.subscribe_to(collection.clone());
+        h.app.subscribe_to(collection.clone(), None);
         assert!(wait_until(&mut h, 400, |h| subscription_task(h)
             .is_some_and(|t| matches!(
                 t.status,
@@ -484,7 +484,7 @@ mod tests {
         serve_pages(&server, SERIES_PATH, &["series_p1", "series_p2"]);
         let mut h = fresh_harness(&server);
 
-        h.app.subscribe_to(series_target());
+        h.app.subscribe_to(series_target(), None);
         assert!(h.wait_for_tasks(2000));
         settle(&mut h);
 
@@ -553,7 +553,7 @@ mod tests {
                 .to_string(),
         };
 
-        h.app.subscribe_to(search.clone());
+        h.app.subscribe_to(search.clone(), None);
         assert!(h.wait_for_tasks(2000));
         settle(&mut h);
 
