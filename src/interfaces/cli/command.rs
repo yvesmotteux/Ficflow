@@ -57,7 +57,7 @@ pub enum CliCommand {
         /// The ID of the fanfiction
         #[arg(value_name = "fic-id")]
         fic_id: u64,
-        /// The new reading status (inprogress, read, plantoread, paused, abandoned)
+        /// The new reading status (inprogress, read, plantoread, paused, abandoned, libraryonly)
         #[arg(value_name = "status", value_parser = parse_reading_status)]
         status: ReadingStatus,
     },

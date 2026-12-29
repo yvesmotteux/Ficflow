@@ -122,6 +122,29 @@ mod tests {
     }
 
     #[test]
+    fn library_only_fics_only_get_the_occasional_refresh() {
+        let server = MockServer::start();
+        let stale = serve(&server, WIP_ID, "ao3_fic_up_to_date.html");
+        let recent = serve(&server, OTHER_ID, "ao3_fic_example1.html");
+        let mut old = fic(WIP_ID, 20);
+        old.reading_status = ReadingStatus::LibraryOnly;
+        let mut fresh = fic(OTHER_ID, 2);
+        fresh.reading_status = ReadingStatus::LibraryOnly;
+        let mut h = boot(&server, &[old, fresh], schedule());
+
+        assert!(wait_until(&mut h, 200, |h| {
+            h.app
+                .fics()
+                .iter()
+                .any(|f| f.id == WIP_ID && f.chapters_published == 32)
+        }));
+        idle(&mut h);
+        stale.assert_calls(1);
+        recent.assert_calls(0);
+        assert!(h.app.inbox_messages().is_empty());
+    }
+
+    #[test]
     fn a_fic_that_keeps_failing_shows_up_in_tasks_after_three_attempts() {
         let server = MockServer::start();
         let missing = server.mock(|when, then| {
@@ -215,6 +238,24 @@ mod tests {
         boot_with(server, known_series(), subscribe)
     }
 
+    fn boot_with_parts(
+        server: &MockServer,
+        mut series: Series,
+        statuses: &[ReadingStatus],
+    ) -> GuiHarness {
+        let (conn, db_path, td) = fixtures::given_test_database();
+        series.complete = false;
+        SqliteRepository::new(&conn).save_series(&series).unwrap();
+        for (work, status) in series.works.iter().zip(statuses) {
+            let mut part = fic(work.work_id, 2);
+            part.complete = true;
+            part.last_checked_date = Utc::now();
+            part.reading_status = *status;
+            fixtures::when_fanfiction_added_to_db(&conn, &part).unwrap();
+        }
+        GuiHarness::with_background_refresh(vec![server.base_url()], conn, db_path, td, schedule())
+    }
+
     fn boot_with(server: &MockServer, series: Series, subscribe: bool) -> GuiHarness {
         let (conn, db_path, td) = fixtures::given_test_database();
         let repo = SqliteRepository::new(&conn);
@@ -284,5 +325,55 @@ mod tests {
         idle(&mut h);
 
         pages.assert_calls(0);
+    }
+
+    #[test]
+    fn a_series_of_library_only_fics_is_checked_at_the_slow_pace() {
+        let server = MockServer::start();
+        let pages = serve_series(&server);
+        let mut h = boot_with_parts(&server, known_series(), &[ReadingStatus::LibraryOnly]);
+
+        idle(&mut h);
+
+        pages.assert_calls(0);
+    }
+
+    #[test]
+    fn a_series_of_library_only_fics_does_not_announce_new_parts() {
+        let server = MockServer::start();
+        let pages = serve_series(&server);
+        let mut stale = known_series();
+        stale.last_checked_date = Utc::now() - chrono::Duration::days(20);
+        let mut h = boot_with_parts(&server, stale, &[ReadingStatus::LibraryOnly]);
+
+        assert!(wait_until(&mut h, 400, |h| {
+            SqliteRepository::new(&h.conn)
+                .get_series(SERIES_ID)
+                .unwrap()
+                .works
+                .iter()
+                .any(|w| w.work_id == LAST_PART)
+        }));
+        idle(&mut h);
+
+        pages.assert_calls(1);
+        assert!(h.app.inbox_messages().is_empty());
+    }
+
+    #[test]
+    fn a_series_with_one_part_still_being_followed_keeps_the_close_pace() {
+        let server = MockServer::start();
+        let pages = serve_series(&server);
+        let mut h = boot_with_parts(
+            &server,
+            known_series(),
+            &[ReadingStatus::LibraryOnly, ReadingStatus::Read],
+        );
+
+        assert!(wait_until(&mut h, 400, |h| !h
+            .app
+            .inbox_messages()
+            .is_empty()));
+        pages.assert_calls(1);
     }
 }

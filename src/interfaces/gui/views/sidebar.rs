@@ -229,11 +229,12 @@ fn collapse_id(shelf_id: u64) -> egui::Id {
 
 fn status_icon(status: ReadingStatus) -> &'static str {
     match status {
-        ReadingStatus::InProgress => "\u{25B6}", // ▶
-        ReadingStatus::Read => "\u{2713}",       // ✓
-        ReadingStatus::PlanToRead => "\u{25CB}", // ○
-        ReadingStatus::Paused => "\u{23F8}",     // ⏸
-        ReadingStatus::Abandoned => "\u{2717}",  // ✗
+        ReadingStatus::InProgress => "\u{25B6}",  // ▶
+        ReadingStatus::Read => "\u{2713}",        // ✓
+        ReadingStatus::PlanToRead => "\u{25CB}",  // ○
+        ReadingStatus::Paused => "\u{23F8}",      // ⏸
+        ReadingStatus::Abandoned => "\u{2717}",   // ✗
+        ReadingStatus::LibraryOnly => "\u{25A0}", // ■
     }
 }
 

@@ -15,9 +15,10 @@ pub fn parse_reading_status(input: &str) -> Result<ReadingStatus, FicflowError> 
         }
         "paused" => ReadingStatus::Paused,
         "abandoned" => ReadingStatus::Abandoned,
+        "libraryonly" | "library-only" | "library_only" => ReadingStatus::LibraryOnly,
         _ => {
             return Err(FicflowError::InvalidInput(format!(
-                "Invalid reading status: '{}'. Valid options are: 'inprogress', 'read', 'plantoread', 'paused', 'abandoned'",
+                "Invalid reading status: '{}'. Valid options are: 'inprogress', 'read', 'plantoread', 'paused', 'abandoned', 'libraryonly'",
                 input
             )));
         }
