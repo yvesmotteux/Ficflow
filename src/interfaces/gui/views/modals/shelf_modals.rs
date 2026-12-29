@@ -4,8 +4,9 @@ use super::{ModalOutcome, action_row, show_modal};
 
 use crate::domain::fanfiction::ReadingStatus;
 use crate::domain::shelf::{AutoShelfCriteria, Clause, ClauseLogic, Shelf, ShelfKind};
-use crate::interfaces::gui::auto_shelf::DistinctValues;
+use crate::interfaces::gui::auto_shelf::{DistinctValues, ShelfOption};
 use crate::interfaces::gui::format::format_status;
+use crate::interfaces::gui::theme;
 use crate::interfaces::gui::widgets::autocomplete_input;
 
 /// Which field a query-builder clause row matches against. Distinct
@@ -20,16 +21,18 @@ pub enum ClauseFieldKind {
     Character,
     Author,
     Status,
+    Shelf,
 }
 
 impl ClauseFieldKind {
-    pub const ALL: [ClauseFieldKind; 6] = [
+    pub const ALL: [ClauseFieldKind; 7] = [
         ClauseFieldKind::Tag,
         ClauseFieldKind::Fandom,
         ClauseFieldKind::Relationship,
         ClauseFieldKind::Character,
         ClauseFieldKind::Author,
         ClauseFieldKind::Status,
+        ClauseFieldKind::Shelf,
     ];
 
     fn label(&self) -> &'static str {
@@ -40,6 +43,7 @@ impl ClauseFieldKind {
             ClauseFieldKind::Character => "Character",
             ClauseFieldKind::Author => "Author",
             ClauseFieldKind::Status => "Status",
+            ClauseFieldKind::Shelf => "Shelf",
         }
     }
 
@@ -69,6 +73,7 @@ pub struct ClauseRow {
     pub name_match: NameMatch,
     pub value: String,
     pub status: ReadingStatus,
+    pub shelf_id: Option<u64>,
 }
 
 impl ClauseRow {
@@ -78,6 +83,7 @@ impl ClauseRow {
             name_match: NameMatch::default(),
             value,
             status: ReadingStatus::PlanToRead,
+            shelf_id: None,
         }
     }
 
@@ -93,6 +99,7 @@ impl ClauseRow {
         let text = |make: fn(String) -> Clause| (!value.is_empty()).then(|| make(value.into()));
         match self.field {
             ClauseFieldKind::Status => Some(Clause::Status(self.status)),
+            ClauseFieldKind::Shelf => self.shelf_id.map(Clause::Shelf),
             ClauseFieldKind::Tag => text(Clause::Tag),
             ClauseFieldKind::Fandom => text(match self.name_match {
                 NameMatch::Contains => Clause::Fandom,
@@ -119,6 +126,11 @@ impl ClauseRow {
             Clause::Status(status) => {
                 let mut row = Self::new(ClauseFieldKind::Status, String::new());
                 row.status = *status;
+                row
+            }
+            Clause::Shelf(id) => {
+                let mut row = Self::new(ClauseFieldKind::Shelf, String::new());
+                row.shelf_id = Some(*id);
                 row
             }
         }
@@ -148,6 +160,7 @@ pub enum CreateChoice {
 }
 
 const CLAUSE_ROW_WIDTH: f32 = 540.0;
+const SHELF_PICKER_WIDTH: f32 = 280.0;
 
 fn draw_caught_names(ui: &mut egui::Ui, clause: &Clause, known_names: &[String]) {
     const SHOWN: usize = 3;
@@ -175,6 +188,54 @@ fn draw_caught_names(ui: &mut egui::Ui, clause: &Clause, known_names: &[String])
     }
 }
 
+fn draw_shelf_picker(
+    ui: &mut egui::Ui,
+    row_index: usize,
+    shelf_id: &mut Option<u64>,
+    shelf_options: &[ShelfOption],
+) {
+    let selected_text = match shelf_id {
+        None => "Choose a shelf",
+        Some(id) => shelf_options
+            .iter()
+            .find(|option| option.id == *id)
+            .map_or("Deleted shelf", |option| &option.label),
+    };
+    ComboBox::from_id_salt(("auto-shelf-source", row_index))
+        .selected_text(selected_text)
+        .width(SHELF_PICKER_WIDTH)
+        .truncate()
+        .show_ui(ui, |ui| {
+            let mut choices = shelf_options.iter().filter(|o| !o.would_loop).peekable();
+            if choices.peek().is_none() {
+                ui.label(egui::RichText::new("No other shelf to choose").weak());
+            }
+            for option in choices {
+                ui.selectable_value(shelf_id, Some(option.id), &option.label);
+            }
+        });
+}
+
+fn draw_shelf_preview(ui: &mut egui::Ui, shelf_id: u64, shelf_options: &[ShelfOption]) {
+    let problem = match shelf_options.iter().find(|option| option.id == shelf_id) {
+        None => "This shelf was deleted, so this rule matches nothing",
+        Some(option) if option.would_loop => {
+            "This shelf is based on the one you are editing, so this rule matches nothing"
+        }
+        Some(option) => {
+            let noun = if option.fic_count == 1 {
+                "fanfiction"
+            } else {
+                "fanfictions"
+            };
+            let text = format!("{} {noun} in this shelf", option.fic_count);
+            ui.label(egui::RichText::new(text).weak());
+            return;
+        }
+    };
+    ui.colored_label(theme::error(ui.visuals()), problem);
+}
+
 /// Renders the AND/OR toggle and clause rows shared by the create and
 /// edit-criteria modals.
 fn draw_clause_builder(
@@ -182,6 +243,7 @@ fn draw_clause_builder(
     logic: &mut ClauseLogic,
     clauses: &mut Vec<ClauseRow>,
     distinct_values: &DistinctValues,
+    shelf_options: &[ShelfOption],
 ) {
     ui.horizontal(|ui| {
         ui.label("Match");
@@ -222,7 +284,7 @@ fn draw_clause_builder(
                     });
             }
             let options = match row.field {
-                ClauseFieldKind::Status => None,
+                ClauseFieldKind::Status | ClauseFieldKind::Shelf => None,
                 ClauseFieldKind::Tag => Some(&distinct_values.tags),
                 ClauseFieldKind::Fandom => Some(&distinct_values.fandoms),
                 ClauseFieldKind::Relationship => Some(&distinct_values.relationships),
@@ -232,6 +294,9 @@ fn draw_clause_builder(
             match options {
                 Some(options) => {
                     autocomplete_input::draw(ui, ("auto-shelf-value", i), &mut row.value, options);
+                }
+                None if row.field == ClauseFieldKind::Shelf => {
+                    draw_shelf_picker(ui, i, &mut row.shelf_id, shelf_options);
                 }
                 None => {
                     ComboBox::from_id_salt(("auto-shelf-status", i))
@@ -251,6 +316,11 @@ fn draw_clause_builder(
                 remove_index = Some(i);
             }
         });
+        if row.field == ClauseFieldKind::Shelf
+            && let Some(shelf_id) = row.shelf_id
+        {
+            draw_shelf_preview(ui, shelf_id, shelf_options);
+        }
         let known_names = match row.field {
             ClauseFieldKind::Fandom => &distinct_values.fandoms,
             ClauseFieldKind::Character => &distinct_values.characters,
@@ -389,6 +459,7 @@ pub fn draw_auto_shelf(
     ctx: &Context,
     state: &mut AutoShelfState,
     distinct_values: &DistinctValues,
+    shelf_options: &[ShelfOption],
 ) -> ModalOutcome<AutoShelfSubmit> {
     let is_edit = state.shelf_id.is_some();
     let title = if is_edit {
@@ -405,7 +476,13 @@ pub fn draw_auto_shelf(
         }
         ui.add_space(6.0);
 
-        draw_clause_builder(ui, &mut state.logic, &mut state.clauses, distinct_values);
+        draw_clause_builder(
+            ui,
+            &mut state.logic,
+            &mut state.clauses,
+            distinct_values,
+            shelf_options,
+        );
         ui.add_space(6.0);
 
         let submit_enabled = state.clauses.iter().any(|row| row.to_clause().is_some());

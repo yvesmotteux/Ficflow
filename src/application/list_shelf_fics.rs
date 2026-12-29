@@ -1,6 +1,6 @@
 use crate::domain::fanfiction::Fanfiction;
 use crate::domain::repository::Repository;
-use crate::domain::shelf::ShelfKind;
+use crate::domain::shelf::{ShelfFicIds, ShelfKind, resolve_auto_shelves};
 use crate::error::FicflowError;
 
 pub fn list_shelf_fics(
@@ -8,11 +8,17 @@ pub fn list_shelf_fics(
     shelf_id: u64,
 ) -> Result<Vec<Fanfiction>, FicflowError> {
     match repository.get_shelf_by_id(shelf_id)?.kind {
-        ShelfKind::Auto(criteria) => Ok(repository
-            .list_fanfictions()?
-            .into_iter()
-            .filter(|fic| criteria.matches(fic))
-            .collect()),
+        ShelfKind::Auto(_) => {
+            let mut fics = repository.list_fanfictions()?;
+            let members = resolve_auto_shelves(
+                &fics,
+                &repository.list_shelves()?,
+                &repository.list_fic_ids_per_shelf()?,
+                ShelfFicIds::new(),
+            );
+            fics.retain(|fic| members[&shelf_id].contains(&fic.id));
+            Ok(fics)
+        }
         ShelfKind::Normal => repository.list_fics_in_shelf(shelf_id),
     }
 }

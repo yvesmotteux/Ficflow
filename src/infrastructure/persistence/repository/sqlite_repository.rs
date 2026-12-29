@@ -1,7 +1,9 @@
 use crate::domain::fanfiction::{Fanfiction, FanfictionOps};
 use crate::domain::inbox::{InboxMessage, InboxOps, MessageContent};
 use crate::domain::series::{Series, SeriesOps, SeriesRef, SeriesWork};
-use crate::domain::shelf::{AutoShelfCriteria, MAX_SHELF_DEPTH, Shelf, ShelfKind, ShelfOps};
+use crate::domain::shelf::{
+    AutoShelfCriteria, MAX_SHELF_DEPTH, Shelf, ShelfFicIds, ShelfKind, ShelfOps, is_based_on,
+};
 use crate::domain::subscription::{Subscription, SubscriptionOps, SubscriptionTarget, Watermark};
 use crate::error::FicflowError;
 use crate::infrastructure::persistence::repository::mapping::{
@@ -27,6 +29,20 @@ fn subtree_cte() -> String {
          ) "
     )
 }
+
+const FILED_FICS_CTE: &str = "WITH RECURSIVE anc(ancestor, node) AS ( \
+         SELECT id, id FROM shelf WHERE deleted_at IS NULL \
+         UNION \
+         SELECT anc.ancestor, s.id FROM shelf s \
+         JOIN anc ON s.parent_shelf_id = anc.node \
+         WHERE s.deleted_at IS NULL \
+     ), \
+     filed(shelf_id, fic_id) AS ( \
+         SELECT DISTINCT anc.ancestor, fs.fic_id FROM anc \
+         JOIN fic_shelf fs ON fs.shelf_id = anc.node \
+         JOIN fanfiction f ON f.id = fs.fic_id \
+         WHERE f.deleted_at IS NULL \
+     ) ";
 
 pub struct SqliteRepository<'a> {
     conn: &'a Connection,
@@ -385,6 +401,15 @@ impl ShelfOps for SqliteRepository<'_> {
                         "shelf is not an auto-shelf".into(),
                     ));
                 }
+                let shelves = self.list_shelves()?;
+                if criteria
+                    .source_shelf_ids()
+                    .any(|source| is_based_on(&shelves, source, id))
+                {
+                    return Err(FicflowError::InvalidInput(
+                        "an auto-shelf cannot be based on itself".into(),
+                    ));
+                }
                 let criteria_json = serde_json::to_string(&criteria)?;
                 self.conn.execute(
                     "UPDATE shelf SET name = ?2, auto_criteria = ?3 \
@@ -559,20 +584,9 @@ impl ShelfOps for SqliteRepository<'_> {
     }
 
     fn count_fics_per_shelf(&self) -> Result<HashMap<u64, usize>, FicflowError> {
-        let mut stmt = self.conn.prepare(
-            "WITH RECURSIVE anc(ancestor, node) AS ( \
-                 SELECT id, id FROM shelf WHERE deleted_at IS NULL \
-                 UNION \
-                 SELECT anc.ancestor, s.id FROM shelf s \
-                 JOIN anc ON s.parent_shelf_id = anc.node \
-                 WHERE s.deleted_at IS NULL \
-             ) \
-             SELECT anc.ancestor, COUNT(DISTINCT fs.fic_id) FROM anc \
-             JOIN fic_shelf fs ON fs.shelf_id = anc.node \
-             JOIN fanfiction f ON f.id = fs.fic_id \
-             WHERE f.deleted_at IS NULL \
-             GROUP BY anc.ancestor",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "{FILED_FICS_CTE} SELECT shelf_id, COUNT(*) FROM filed GROUP BY shelf_id"
+        ))?;
         let rows = stmt.query_map([], |row| {
             let shelf_id: i64 = row.get(0)?;
             let count: i64 = row.get(1)?;
@@ -580,6 +594,19 @@ impl ShelfOps for SqliteRepository<'_> {
         })?;
         rows.collect::<Result<_, _>>()
             .map_err(FicflowError::Database)
+    }
+
+    fn list_fic_ids_per_shelf(&self) -> Result<ShelfFicIds, FicflowError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "{FILED_FICS_CTE} SELECT shelf_id, fic_id FROM filed"
+        ))?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut fic_ids = ShelfFicIds::new();
+        for row in rows {
+            let (shelf_id, fic_id) = row?;
+            fic_ids.entry(shelf_id).or_default().insert(fic_id);
+        }
+        Ok(fic_ids)
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::interfaces::gui::auto_shelf::build_shelf_options;
 use crate::interfaces::gui::views::modals::ModalOutcome;
 use crate::interfaces::gui::views::modals::bulk_modals::RemoveOrDelete;
 use crate::interfaces::gui::views::modals::shelf_modals::{AutoShelfSubmit, CreateChoice};
@@ -54,10 +55,22 @@ impl FicflowApp {
                     ModalAction::RenameShelf { shelf_id, new_name }
                 })
             }
-            ActiveModal::AutoShelf(state) => on_submit(
-                shelf_modals::draw_auto_shelf(ctx, state, self.cache.distinct_values()),
-                ModalAction::UpsertAutoShelf,
-            ),
+            ActiveModal::AutoShelf(state) => {
+                let shelf_options = build_shelf_options(
+                    &self.cache.shelves,
+                    &self.cache.shelf_counts,
+                    state.shelf_id,
+                );
+                on_submit(
+                    shelf_modals::draw_auto_shelf(
+                        ctx,
+                        state,
+                        self.cache.distinct_values(),
+                        &shelf_options,
+                    ),
+                    ModalAction::UpsertAutoShelf,
+                )
+            }
             ActiveModal::DeleteShelf(id) => {
                 let id = *id;
                 on_submit(
