@@ -143,6 +143,29 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), FicflowError> {
             ALTER TABLE series ADD COLUMN hidden_by_user BOOLEAN NOT NULL DEFAULT 0;
         "#,
         ),
+        // Finds made before this version were never recorded: anything published
+        // before a subscription's last look counts as already found by it.
+        M::up(
+            r#"
+            ALTER TABLE subscription ADD COLUMN shelf_id INTEGER REFERENCES shelf(id);
+            CREATE TABLE subscription_find (
+                subscription_id INTEGER NOT NULL REFERENCES subscription(id) ON DELETE CASCADE,
+                fic_id INTEGER NOT NULL,
+                PRIMARY KEY (subscription_id, fic_id)
+            );
+            CREATE TABLE shelf_removal (
+                shelf_id INTEGER NOT NULL REFERENCES shelf(id) ON DELETE CASCADE,
+                fic_id INTEGER NOT NULL REFERENCES fanfiction(id) ON DELETE CASCADE,
+                PRIMARY KEY (shelf_id, fic_id)
+            );
+            INSERT INTO subscription_find (subscription_id, fic_id)
+                SELECT s.id, seen.value FROM subscription s, json_each(s.seen_ids) seen
+                UNION
+                SELECT s.id, f.id FROM subscription s
+                JOIN fanfiction f ON f.date_published < s.newest_seen
+                WHERE s.kind <> 'series';
+        "#,
+        ),
     ]);
 
     migrations.to_latest(conn)?;

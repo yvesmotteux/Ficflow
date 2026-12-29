@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 
-use super::entity::{Subscription, SubscriptionTarget, Watermark};
+use super::entity::{FoundBy, Subscription, SubscriptionTarget, Watermark};
 use crate::error::FicflowError;
 
 pub trait SubscriptionOps {
@@ -20,4 +20,11 @@ pub trait SubscriptionOps {
         subscription_id: u64,
         watermark: &Watermark,
     ) -> Result<(), FicflowError>;
+    fn set_subscription_shelf(
+        &self,
+        subscription_id: u64,
+        shelf_id: Option<u64>,
+    ) -> Result<(), FicflowError>;
+    fn has_found(&self, subscription_id: u64, fic_id: u64) -> Result<bool, FicflowError>;
+    fn record_find(&self, found_by: FoundBy, fic_id: u64) -> Result<(), FicflowError>;
 }

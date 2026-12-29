@@ -125,9 +125,23 @@ pub struct Subscription {
     pub last_checked_at: Option<DateTime<Utc>>,
     pub watermark: Option<Watermark>,
     pub title: Option<String>,
+    pub shelf_id: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FoundBy {
+    pub subscription_id: u64,
+    pub shelf_id: Option<u64>,
 }
 
 impl Subscription {
+    pub fn found_by(&self) -> FoundBy {
+        FoundBy {
+            subscription_id: self.id,
+            shelf_id: self.shelf_id,
+        }
+    }
+
     pub fn label(&self) -> String {
         match (&self.target, &self.title) {
             (SubscriptionTarget::Series { .. }, Some(title)) => format!("Series {title}"),
