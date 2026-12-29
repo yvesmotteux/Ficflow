@@ -10,6 +10,7 @@
 mod tests {
     use ficflow::domain::fanfiction::{FanfictionOps, ReadingStatus, UserRating};
     use ficflow::infrastructure::SqliteRepository;
+    use ficflow::interfaces::gui::View;
 
     use crate::common::fixtures;
     use crate::harness::GuiHarness;
@@ -116,6 +117,24 @@ mod tests {
         let row = db_fic(&h, id);
         assert_eq!(row.last_chapter_read, Some(2));
         assert_eq!(row.reading_status, ReadingStatus::Read);
+    }
+
+    #[test]
+    fn a_library_only_fic_stays_in_all_fanfictions_and_has_its_own_view() {
+        let (mut h, id) = given_harness_with_one_fic(104);
+        h.step_n(1);
+
+        h.app.set_status(id, ReadingStatus::LibraryOnly).unwrap();
+        h.app.open_view(View::ByStatus(ReadingStatus::LibraryOnly));
+        h.step_n(1);
+
+        assert_eq!(db_fic(&h, id).reading_status, ReadingStatus::LibraryOnly);
+        let fic = &h.app.fics()[0];
+        assert!(View::AllFics.includes(fic, &Default::default()));
+        assert!(h.app.current_view().includes(fic, &Default::default()));
+
+        h.app.set_last_chapter(id, 1).unwrap();
+        assert_eq!(h.app.fics()[0].reading_status, ReadingStatus::LibraryOnly);
     }
 
     /// B9 — set the read counter directly. Independent of the chapter

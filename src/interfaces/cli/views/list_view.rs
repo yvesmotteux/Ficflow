@@ -40,6 +40,7 @@ pub fn render_fanfiction_list(fanfictions: &[Fanfiction]) -> String {
             ReadingStatus::Read => "✅ Read",
             ReadingStatus::Paused => "⏸️ Paused",
             ReadingStatus::Abandoned => "❌ Abandoned",
+            ReadingStatus::LibraryOnly => "📦 Library Only",
         };
 
         // Create a row with cells

@@ -78,9 +78,7 @@ use super::views::{
     TasksViewState, details_panel, inbox_view, library_rows, library_view, selection_bar, sidebar,
     subscriptions_view,
 };
-use crate::interfaces::utils::url_parser::{
-    marked_for_later_list, search_label, subscriptions_list,
-};
+use crate::interfaces::utils::url_parser::{marked_for_later_list, subscriptions_list};
 
 const SUBSCRIPTION_CHECK_EVERY: ChronoDuration = ChronoDuration::hours(6);
 
@@ -674,7 +672,6 @@ impl FicflowApp {
                 .iter()
                 .find(|s| s.id == *id)
                 .map(|s| s.title.clone()),
-            SubscriptionTarget::Search { path } => Some(search_label(path)),
             _ => None,
         };
         match subscribe(&self.repo(), &target, title.as_deref()) {

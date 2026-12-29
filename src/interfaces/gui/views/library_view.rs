@@ -769,12 +769,17 @@ fn render_cell(
     let mut text = RichText::new(row_text(cells, row, column));
     let mut removed = false;
     match row {
-        LibraryRow::Series { .. } => text = text.strong(),
+        LibraryRow::Series { .. } if column == ColumnKey::Title => {
+            text = text.color(theme::series_text(ui.visuals()))
+        }
+        LibraryRow::Series { .. } => {}
         LibraryRow::Missing { .. } | LibraryRow::Hidden { .. } => text = text.italics().weak(),
         LibraryRow::Fic { fic, .. } => {
             removed = column == ColumnKey::Title && cells.fics[fic].removed_from_ao3;
             if removed {
                 text = text.color(theme::error(ui.visuals()));
+            } else if column == ColumnKey::Title {
+                text = text.strong();
             }
         }
     }
@@ -858,6 +863,8 @@ fn status_palette(status: &ReadingStatus, dark_mode: bool) -> StatusPalette {
         (ReadingStatus::Paused, false) => ((254, 243, 199), (180, 83, 9)),
         (ReadingStatus::Abandoned, true) => ((45, 20, 20), (239, 68, 68)),
         (ReadingStatus::Abandoned, false) => ((254, 226, 226), (185, 28, 28)),
+        (ReadingStatus::LibraryOnly, true) => ((30, 35, 42), (148, 163, 184)),
+        (ReadingStatus::LibraryOnly, false) => ((241, 245, 249), (71, 85, 105)),
     };
     StatusPalette {
         fill: Color32::from_rgb(fill.0, fill.1, fill.2),

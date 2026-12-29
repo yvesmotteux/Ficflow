@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -38,6 +39,7 @@ pub struct WorkListPage {
     pub total: Option<usize>,
     pub next_path: Option<String>,
     pub updated: Vec<(u64, DateTime<Utc>)>,
+    pub ticked_names: BTreeMap<u64, String>,
 }
 
 impl WorkListPage {
@@ -84,7 +86,22 @@ pub fn parse_work_list(html: &str) -> WorkListPage {
         total: heading_total.or(series_total),
         next_path: next_path(&doc),
         updated,
+        ticked_names: ticked_names(&doc),
     }
+}
+
+fn ticked_names(doc: &Html) -> BTreeMap<u64, String> {
+    doc.select(selector!(
+        "#work-filters label input[name$=\"_ids][]\"][checked]"
+    ))
+    .filter_map(|input| {
+        let id = input.value().attr("value")?.parse().ok()?;
+        let label = text_of(input.parent().and_then(ElementRef::wrap)?);
+        let label = label.trim();
+        let name = label.rsplit_once(" (").map_or(label, |(name, _)| name);
+        Some((id, name.to_string()))
+    })
+    .collect()
 }
 
 pub struct SeriesPage {

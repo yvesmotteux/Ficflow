@@ -22,6 +22,12 @@ pub fn accent(visuals: &Visuals) -> Color32 {
     pick(visuals, ACCENT, ACCENT_LIGHT_MODE)
 }
 
+pub fn series_text(visuals: &Visuals) -> Color32 {
+    visuals
+        .override_text_color
+        .unwrap_or_else(|| accent(visuals))
+}
+
 pub fn frame_tint(visuals: &Visuals) -> Color32 {
     pick(visuals, Color32::WHITE, FRAME_TINT_LIGHT_MODE)
 }

@@ -363,7 +363,7 @@ fn publish_progress(shared: &WorkerShared, import_id: u64, progress: &ImportProg
 fn ask_confirmation(shared: &WorkerShared, task_id: u64, label: &str, count: Option<usize>) {
     let message = match count {
         Some(count) => format!(
-            "{label} has {} fics. Adding them all would take about {}.",
+            "{label} has {} fics.\nAdding them all would take about {}.",
             format_thousands(count as u32),
             estimate(count)
         ),
@@ -432,7 +432,7 @@ impl Background {
         };
         let Some(fic_id) = next else {
             self.finish_sweep(shared);
-            return self.is_on(shared) && self.run_next_series(fetcher, repo, shared);
+            return self.is_on(shared) && self.run_next_series(fetcher, repo, shared, &fics);
         };
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             check_fic_updates(fetcher, repo, repo, repo, fic_id)
@@ -467,12 +467,13 @@ impl Background {
         fetcher: &Ao3Fetcher,
         repo: &SqliteRepository<'_>,
         shared: &WorkerShared,
+        fics: &[Fanfiction],
     ) -> bool {
         let series = list_series(repo).unwrap_or_default();
         let subscribed = subscribed_series(repo);
-        let Some(series_id) = self
-            .refresher
-            .next_series_due(&series, &subscribed, Utc::now())
+        let Some(series_id) =
+            self.refresher
+                .next_series_due(&series, fics, &subscribed, Utc::now())
         else {
             return false;
         };

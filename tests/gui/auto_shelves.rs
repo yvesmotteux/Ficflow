@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests {
+    use egui::PointerButton::{Primary, Secondary};
     use ficflow::domain::fanfiction::ReadingStatus;
     use ficflow::domain::shelf::ShelfOps;
     use ficflow::domain::shelf::{AutoShelfCriteria, Clause, ClauseLogic};
@@ -225,5 +226,73 @@ mod tests {
         let assignable = h.app.assignable_shelves();
         assert_eq!(assignable.len(), 1);
         assert_eq!(assignable[0].name, "Curated");
+    }
+
+    fn assert_shows(texts: &[String], expected: &str) {
+        assert!(
+            texts.iter().any(|text| text == expected),
+            "{expected:?} is not on screen: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn auto_shelf_from_a_fandom_can_be_narrowed_to_the_exact_name() {
+        let (conn, db_path, td) = fixtures::given_test_database();
+        for (id, fandom) in [
+            (901, "Zootopia (2016)"),
+            (902, "Zootopia"),
+            (903, "Zootopia (Disney Movies)"),
+            (904, "Zootopia 2 (2025)"),
+            (905, "Star Trek"),
+        ] {
+            let mut fic = fixtures::given_sample_fanfiction(id, &format!("Fic {id}"));
+            fic.fandoms = vec![fandom.to_string()];
+            fixtures::when_fanfiction_added_to_db(&conn, &fic).unwrap();
+        }
+        let mut h = GuiHarness::with_db(vec!["http://127.0.0.1:1".into()], conn, db_path, td);
+        h.app.select_fic(901);
+        h.step_n(2);
+
+        h.click_text("Zootopia (2016)", Secondary);
+        let editor = h.click_text("Create auto-shelf from this tag", Primary);
+        assert_shows(&editor, "contains");
+        assert_shows(
+            &editor,
+            "Catches 4 names in your library: Zootopia, Zootopia (2016), Zootopia (Disney Movies) +1 more",
+        );
+        assert_shows(&editor, "\u{2715}");
+        h.click_text("Create", Primary);
+        let shelf = h.app.shelves()[0].clone();
+        assert_eq!(h.app.shelf_count(shelf.id), 4);
+
+        h.click_text(&shelf.name, Secondary);
+        h.click_text("Edit criteria", Primary);
+        h.click_text("contains", Primary);
+        let editor = h.click_text("is exactly", Primary);
+        assert_shows(&editor, "Catches 1 name in your library: Zootopia");
+        h.click_text("Save", Primary);
+        assert_eq!(h.app.shelf_count(shelf.id), 1);
+
+        h.click_text(&shelf.name, Secondary);
+        let editor = h.click_text("Edit criteria", Primary);
+        assert_shows(&editor, "is exactly");
+    }
+
+    #[test]
+    fn auto_shelf_from_an_additional_tag_keeps_the_full_tag_and_offers_no_choice() {
+        let (conn, db_path, td) = fixtures::given_test_database();
+        let mut fic = fixtures::given_sample_fanfiction(911, "Solo");
+        fic.tags = Some(vec!["Alternate Universe - Canon Divergence".to_string()]);
+        fixtures::when_fanfiction_added_to_db(&conn, &fic).unwrap();
+        let mut h = GuiHarness::with_db(vec!["http://127.0.0.1:1".into()], conn, db_path, td);
+        h.app.select_fic(911);
+        h.step_n(2);
+
+        h.click_text("Alternate Universe - Canon Divergence", Secondary);
+        let editor = h.click_text("Create auto-shelf from this tag", Primary);
+        assert!(!editor.iter().any(|text| text == "contains"));
+        h.click_text("Create", Primary);
+        let shelf_id = h.app.shelves()[0].id;
+        assert_eq!(h.app.shelf_count(shelf_id), 1);
     }
 }

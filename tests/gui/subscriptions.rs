@@ -11,7 +11,7 @@ mod tests {
     use ficflow::domain::subscription::{SubscriptionOps, SubscriptionTarget, Watermark};
     use ficflow::infrastructure::SqliteRepository;
     use ficflow::infrastructure::external::ao3::parser::parse_series_page;
-    use ficflow::interfaces::gui::{ImportSource, TaskKind, TaskState, TaskStatus};
+    use ficflow::interfaces::gui::{ImportSource, TaskKind, TaskState, TaskStatus, View};
 
     use crate::common::fixtures;
     use crate::harness::GuiHarness;
@@ -363,7 +363,7 @@ mod tests {
         match subscription_task(&h).unwrap().status {
             TaskStatus::NeedsConfirmation(message) => assert_eq!(
                 message,
-                "Works by Prolific has 112 fics. Adding them all would take about 8 min."
+                "Works by Prolific has 112 fics.\nAdding them all would take about 8 min."
             ),
             other => panic!("expected a confirmation request, got {other:?}"),
         }
@@ -433,7 +433,7 @@ mod tests {
         match subscription_task(&h).unwrap().status {
             TaskStatus::NeedsConfirmation(message) => assert_eq!(
                 message,
-                "Collection HP_Yule_Bliss_Parent_Collection has 112 fics. \
+                "Collection HP_Yule_Bliss_Parent_Collection has 112 fics.\n\
                  Adding them all would take about 8 min."
             ),
             other => panic!("expected a confirmation request, got {other:?}"),
@@ -562,5 +562,199 @@ mod tests {
         assert_eq!(h.app.subscriptions()[0].label(), "Search: Arslan");
         assert!(h.app.inbox_messages().is_empty());
         assert_eq!(stored_watermark(&h).map(|w| w.day), Some(day(2026, 11, 25)));
+    }
+
+    const FILTERED_SEARCH: &str = "/works?include_work_search%5Brating_ids%5D%5B%5D=10\
+         &include_work_search%5Bfandom_ids%5D%5B%5D=136512\
+         &exclude_work_search%5Bfreeform_ids%5D%5B%5D=176&tag_id=Wingfic";
+    const NAMED_FROM_LINK: &str =
+        "Search: Wingfic \u{00B7} 1 ticked tag \u{00B7} General \u{00B7} 1 excluded tag";
+    const NAMED_FROM_PAGE: &str = "Search: Wingfic \u{00B7} Hazbin Hotel (Cartoon) \u{00B7} \
+         General \u{00B7} not Angst & Caf\u{00E9}s";
+
+    fn boot_with_saved_search(server: &MockServer, path: &str, title: &str) -> GuiHarness {
+        let (conn, db_path, td) = fixtures::given_test_database();
+        let repo = SqliteRepository::new(&conn);
+        let subscription = repo
+            .add_subscription(&SubscriptionTarget::Search {
+                path: path.to_string(),
+            })
+            .unwrap();
+        repo.set_subscription_title(subscription.id, title).unwrap();
+        repo.mark_subscription_checked(subscription.id, Utc::now())
+            .unwrap();
+        repo.set_subscription_watermark(
+            subscription.id,
+            &Watermark {
+                day: day(2026, 12, 19),
+                ids: vec![96000002],
+            },
+        )
+        .unwrap();
+        let mut h = GuiHarness::with_db(vec![server.base_url()], conn, db_path, td);
+        h.step();
+        h
+    }
+
+    fn check_now(h: &mut GuiHarness) {
+        let id = h.app.subscriptions()[0].id;
+        h.app.check_subscription_now(id);
+        assert!(h.wait_for_tasks(2000));
+        settle(h);
+    }
+
+    #[test]
+    fn a_saved_search_is_renamed_from_its_link_then_learns_the_ticked_names() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        let mut page = server.mock(|when, then| {
+            when.method(GET)
+                .path("/works")
+                .query_param("tag_id", "Wingfic");
+            then.status(200).body(fixture("lists/filtered_tag_works"));
+        });
+        let mut h = boot_with_saved_search(&server, FILTERED_SEARCH, "AO3 search");
+
+        assert_eq!(h.app.subscriptions()[0].label(), NAMED_FROM_LINK);
+        page.assert_calls(0);
+
+        check_now(&mut h);
+
+        page.assert_calls(1);
+        assert_eq!(h.app.subscriptions()[0].label(), NAMED_FROM_PAGE);
+        assert_eq!(
+            new_work_messages(&h),
+            vec![(96000001, NAMED_FROM_PAGE.to_string())]
+        );
+
+        page.delete();
+        server.mock(|when, then| {
+            when.method(GET).path("/works");
+            then.status(200).body("<div id=\"main\"></div>");
+        });
+        h.restart(vec![server.base_url()]);
+        h.step();
+        check_now(&mut h);
+
+        assert_eq!(h.app.subscriptions()[0].label(), NAMED_FROM_PAGE);
+    }
+
+    const WIDTH: f32 = 640.0;
+
+    fn narrow_frame(
+        h: &mut GuiHarness,
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Rect)> {
+        fn collect(shape: &egui::Shape, found: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(text) => found.push((
+                    text.galley
+                        .rows
+                        .iter()
+                        .map(|row| row.text())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    text.visual_bounding_rect(),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, found)),
+                _ => {}
+            }
+        }
+        let output = h.step_with_input(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(WIDTH, 600.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        });
+        let mut found = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn a_long_search_name_leaves_the_buttons_on_screen_and_hovers_in_full() {
+        let server = MockServer::start();
+        let path = format!(
+            "/works?tag_id=Wingfic&work_search%5Bquery%5D={}",
+            "feathers+".repeat(20)
+        );
+        let mut h = boot_with_saved_search(&server, &path, "AO3 search");
+        h.app.open_view(View::Subscriptions);
+        for frame in 0..3 {
+            narrow_frame(&mut h, f64::from(frame), Vec::new());
+        }
+
+        let shown = narrow_frame(&mut h, 3.0, Vec::new());
+        let drawn = |start: &str| {
+            let (_, rect) = shown
+                .iter()
+                .find(|(text, _)| text.starts_with(start))
+                .unwrap_or_else(|| panic!("{start} not drawn: {shown:?}"));
+            *rect
+        };
+        let name = drawn("Search: Wingfic");
+        let check_now = drawn("Check now");
+        let unsubscribe = drawn("\u{2715}");
+        assert!(unsubscribe.max.x <= WIDTH, "off screen: {unsubscribe:?}");
+        assert!(
+            name.max.x <= check_now.min.x,
+            "{name:?} under {check_now:?}"
+        );
+        let pointer = name.center();
+
+        narrow_frame(&mut h, 4.0, vec![egui::Event::PointerMoved(pointer)]);
+        let full = format!("Wingfic\n{}", "feathers ".repeat(20).trim_end());
+        let squash = |text: &str| text.replace([' ', '\n'], "");
+        let hovered = (5..12).any(|time| {
+            narrow_frame(&mut h, f64::from(time), Vec::new())
+                .iter()
+                .any(|(text, _)| squash(text) == squash(&full))
+        });
+
+        assert!(hovered, "the full criteria weren't shown on hover");
+    }
+
+    #[test]
+    fn a_long_search_name_stays_clear_of_the_inbox_and_task_buttons() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        server.mock(|when, then| {
+            when.method(GET).path("/works");
+            then.status(200).body(fixture("lists/filtered_tag_works"));
+        });
+        let mut h = boot_with_saved_search(&server, FILTERED_SEARCH, "AO3 search");
+        check_now(&mut h);
+        let mut shown = |view: View| {
+            h.app.open_view(view);
+            for frame in 0..3 {
+                narrow_frame(&mut h, f64::from(frame), Vec::new());
+            }
+            narrow_frame(&mut h, 3.0, Vec::new())
+        };
+        let drawn = |shapes: &[(String, egui::Rect)], start: &str| {
+            let (_, rect) = shapes
+                .iter()
+                .find(|(text, _)| text.starts_with(start))
+                .unwrap_or_else(|| panic!("{start} not drawn: {shapes:?}"));
+            *rect
+        };
+
+        let inbox = shown(View::Inbox);
+        let summary = drawn(&inbox, "New work from");
+        for button in ["Read on AO3", "Show in library"] {
+            let button = drawn(&inbox, button);
+            assert!(!summary.intersects(button), "{summary:?} under {button:?}");
+        }
+
+        let tasks = shown(View::Tasks);
+        let name = drawn(&tasks, "Search: Wingfic");
+        let status = drawn(&tasks, "Done");
+        assert!(name.max.x <= status.min.x, "{name:?} under {status:?}");
     }
 }

@@ -488,7 +488,7 @@ impl FicflowApp {
                 ImportNotice::Finished(summary) => self.toasts.success(summary),
                 ImportNotice::NeedsConfirmation(message) => self
                     .toasts
-                    .warning(format!("{message} Open Tasks to add them anyway."))
+                    .warning(format!("{message}\nOpen Tasks to add them anyway."))
                     .duration(std::time::Duration::from_secs(15)),
             };
         }

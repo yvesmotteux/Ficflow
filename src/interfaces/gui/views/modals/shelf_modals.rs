@@ -42,10 +42,31 @@ impl ClauseFieldKind {
             ClauseFieldKind::Status => "Status",
         }
     }
+
+    fn offers_name_match(&self) -> bool {
+        matches!(self, ClauseFieldKind::Fandom | ClauseFieldKind::Character)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum NameMatch {
+    #[default]
+    Contains,
+    Exact,
+}
+
+impl NameMatch {
+    fn label(&self) -> &'static str {
+        match self {
+            NameMatch::Contains => "contains",
+            NameMatch::Exact => "is exactly",
+        }
+    }
 }
 
 pub struct ClauseRow {
     pub field: ClauseFieldKind,
+    pub name_match: NameMatch,
     pub value: String,
     pub status: ReadingStatus,
 }
@@ -54,8 +75,16 @@ impl ClauseRow {
     fn new(field: ClauseFieldKind, value: String) -> Self {
         Self {
             field,
+            name_match: NameMatch::default(),
             value,
             status: ReadingStatus::PlanToRead,
+        }
+    }
+
+    fn exact(field: ClauseFieldKind, value: String) -> Self {
+        Self {
+            name_match: NameMatch::Exact,
+            ..Self::new(field, value)
         }
     }
 
@@ -65,9 +94,15 @@ impl ClauseRow {
         match self.field {
             ClauseFieldKind::Status => Some(Clause::Status(self.status)),
             ClauseFieldKind::Tag => text(Clause::Tag),
-            ClauseFieldKind::Fandom => text(Clause::Fandom),
+            ClauseFieldKind::Fandom => text(match self.name_match {
+                NameMatch::Contains => Clause::Fandom,
+                NameMatch::Exact => Clause::FandomExact,
+            }),
             ClauseFieldKind::Relationship => text(Clause::Relationship),
-            ClauseFieldKind::Character => text(Clause::Character),
+            ClauseFieldKind::Character => text(match self.name_match {
+                NameMatch::Contains => Clause::Character,
+                NameMatch::Exact => Clause::CharacterExact,
+            }),
             ClauseFieldKind::Author => text(Clause::Author),
         }
     }
@@ -76,8 +111,10 @@ impl ClauseRow {
         match clause {
             Clause::Tag(v) => Self::new(ClauseFieldKind::Tag, v.clone()),
             Clause::Fandom(v) => Self::new(ClauseFieldKind::Fandom, v.clone()),
+            Clause::FandomExact(v) => Self::exact(ClauseFieldKind::Fandom, v.clone()),
             Clause::Relationship(v) => Self::new(ClauseFieldKind::Relationship, v.clone()),
             Clause::Character(v) => Self::new(ClauseFieldKind::Character, v.clone()),
+            Clause::CharacterExact(v) => Self::exact(ClauseFieldKind::Character, v.clone()),
             Clause::Author(v) => Self::new(ClauseFieldKind::Author, v.clone()),
             Clause::Status(status) => {
                 let mut row = Self::new(ClauseFieldKind::Status, String::new());
@@ -108,6 +145,34 @@ pub struct CreateState {
 pub enum CreateChoice {
     Normal(String),
     Auto,
+}
+
+const CLAUSE_ROW_WIDTH: f32 = 540.0;
+
+fn draw_caught_names(ui: &mut egui::Ui, clause: &Clause, known_names: &[String]) {
+    const SHOWN: usize = 3;
+    let caught: Vec<&str> = known_names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| clause.catches_name(name))
+        .collect();
+    if caught.is_empty() {
+        ui.label(egui::RichText::new("Catches no name in your library yet").weak());
+        return;
+    }
+    let mut text = format!(
+        "Catches {} {} in your library: {}",
+        caught.len(),
+        if caught.len() == 1 { "name" } else { "names" },
+        caught[..caught.len().min(SHOWN)].join(", ")
+    );
+    if caught.len() > SHOWN {
+        text.push_str(&format!(" +{} more", caught.len() - SHOWN));
+    }
+    let label = ui.label(egui::RichText::new(text).weak());
+    if caught.len() > SHOWN {
+        label.on_hover_text(caught.join("\n"));
+    }
 }
 
 /// Renders the AND/OR toggle and clause rows shared by the create and
@@ -143,6 +208,19 @@ fn draw_clause_builder(
                         ui.selectable_value(&mut row.field, field, field.label());
                     }
                 });
+            if row.field.offers_name_match() {
+                ComboBox::from_id_salt(("auto-shelf-name-match", i))
+                    .selected_text(row.name_match.label())
+                    .show_ui(ui, |ui| {
+                        for name_match in [NameMatch::Contains, NameMatch::Exact] {
+                            ui.selectable_value(
+                                &mut row.name_match,
+                                name_match,
+                                name_match.label(),
+                            );
+                        }
+                    });
+            }
             let options = match row.field {
                 ClauseFieldKind::Status => None,
                 ClauseFieldKind::Tag => Some(&distinct_values.tags),
@@ -173,6 +251,14 @@ fn draw_clause_builder(
                 remove_index = Some(i);
             }
         });
+        let known_names = match row.field {
+            ClauseFieldKind::Fandom => &distinct_values.fandoms,
+            ClauseFieldKind::Character => &distinct_values.characters,
+            _ => continue,
+        };
+        if let Some(clause) = row.to_clause() {
+            draw_caught_names(ui, &clause, known_names);
+        }
     }
     if let Some(i) = remove_index {
         clauses.remove(i);
@@ -231,6 +317,15 @@ fn build_criteria(logic: ClauseLogic, clauses: &[ClauseRow]) -> AutoShelfCriteri
     }
 }
 
+fn short_name(name: &str) -> &str {
+    let end = [" (", " - "]
+        .iter()
+        .filter_map(|separator| name.find(separator))
+        .min()
+        .unwrap_or(name.len());
+    &name[..end]
+}
+
 /// Shared by both creating a new auto-shelf (`shelf_id: None`) and
 /// editing an existing one's name + criteria (`shelf_id: Some`) — one
 /// state type and one modal for both, since the two only differ in
@@ -255,6 +350,11 @@ impl AutoShelfState {
     /// Pre-filled from a "create auto-shelf from this tag" context-menu
     /// click: one clause already set.
     pub fn prefilled(field: ClauseFieldKind, value: String) -> Self {
+        let value = if field.offers_name_match() {
+            short_name(&value).to_string()
+        } else {
+            value
+        };
         Self {
             clauses: vec![ClauseRow::new(field, value)],
             ..Self::new()
@@ -297,6 +397,7 @@ pub fn draw_auto_shelf(
         "Create auto-shelf"
     };
     show_modal(ctx, title, |ui| {
+        ui.set_min_width(CLAUSE_ROW_WIDTH);
         ui.label("Name:");
         let resp = ui.text_edit_singleline(&mut state.name);
         if !is_edit && !resp.has_focus() && state.name.is_empty() {

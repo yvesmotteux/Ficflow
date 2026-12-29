@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::domain::subscription::{SubscriptionKind, SubscriptionTarget};
+use crate::domain::subscription::{SubscriptionKind, SubscriptionTarget, decode};
 
 static WORK_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:archiveofourown\.org/|//)works/(\d+)(?:/|$)").expect("valid work URL regex")
@@ -167,40 +167,6 @@ pub fn parse_subscription(input: &str, bare_name: SubscriptionKind) -> Option<Su
     }
 }
 
-const SEARCH_LABEL_KEYS: [&str; 6] = [
-    "work_search[query]",
-    "work_search[fandom_names]",
-    "work_search[relationship_names]",
-    "work_search[character_names]",
-    "work_search[freeform_names]",
-    "work_search[other_tag_names]",
-];
-
-pub fn search_label(path: &str) -> String {
-    let (base, query) = path.split_once('?').unwrap_or((path, ""));
-    let segments: Vec<&str> = base.split('/').filter(|s| !s.is_empty()).collect();
-    let mut parts = Vec::new();
-    match segments.as_slice() {
-        ["tags", tag, ..] | ["collections", tag, ..] | ["users", tag, ..] => {
-            parts.push(decode(tag))
-        }
-        _ => {}
-    }
-    for param in query.split('&') {
-        let Some((key, value)) = param.split_once('=') else {
-            continue;
-        };
-        if SEARCH_LABEL_KEYS.contains(&decode(key).as_str()) && !value.is_empty() {
-            parts.push(decode(value));
-        }
-    }
-    if parts.is_empty() {
-        "AO3 search".to_string()
-    } else {
-        parts.join(" \u{00B7} ")
-    }
-}
-
 pub fn author_subscription(author: &str) -> Option<SubscriptionTarget> {
     let user = match author
         .strip_suffix(')')
@@ -300,36 +266,4 @@ fn parse_list_url(url: &str) -> ImportInput {
         _ => return ImportInput::Invalid,
     };
     ImportInput::List(found)
-}
-
-fn decode(segment: &str) -> String {
-    let bytes = segment.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = bytes
-            .get(i + 1..i + 3)
-            .and_then(|hex| std::str::from_utf8(hex).ok())
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match (bytes[i], hex) {
-            (b'%', Some(byte)) => {
-                out.push(byte);
-                i += 3;
-            }
-            (b'+', _) => {
-                out.push(b' ');
-                i += 1;
-            }
-            (byte, _) => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out)
-        .replace("*s*", "/")
-        .replace("*a*", "&")
-        .replace("*d*", ".")
-        .replace("*q*", "?")
-        .replace("*h*", "#")
 }

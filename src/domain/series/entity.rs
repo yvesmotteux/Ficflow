@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
 
+use crate::domain::fanfiction::{Fanfiction, ReadingStatus};
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Series {
     pub id: u64,
@@ -16,6 +18,16 @@ pub struct Series {
     pub last_checked_date: DateTime<Utc>,
     pub hidden_by_user: bool,
     pub works: Vec<SeriesWork>,
+}
+
+impl Series {
+    pub fn is_library_only(&self, fics: &[Fanfiction]) -> bool {
+        let mut local = fics
+            .iter()
+            .filter(|fic| self.works.iter().any(|work| work.work_id == fic.id))
+            .peekable();
+        local.peek().is_some() && local.all(|fic| fic.reading_status == ReadingStatus::LibraryOnly)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -7,7 +7,7 @@ mod tests {
     use httpmock::{Mock, MockServer};
 
     use ficflow::application::background_refresh::RefreshSchedule;
-    use ficflow::domain::fanfiction::Fanfiction;
+    use ficflow::domain::fanfiction::{Fanfiction, ReadingStatus};
     use ficflow::domain::inbox::MessageContent;
     use ficflow::interfaces::gui::{TaskKind, TaskStatus};
 
@@ -179,6 +179,16 @@ mod tests {
 
         assert_eq!(removal_messages(&h), 1);
         assert!(h.app.task_states().is_empty());
+    }
+
+    #[test]
+    fn a_vanished_library_only_fic_is_still_reported() {
+        let server = MockServer::start();
+        let mut fic = unfinished_fic(20);
+        fic.reading_status = ReadingStatus::LibraryOnly;
+        let mut h = boot(&server, &fic);
+
+        assert!(wait_until(&mut h, 400, |h| removal_messages(h) == 1));
     }
 
     #[test]

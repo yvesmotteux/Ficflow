@@ -12,6 +12,7 @@ pub fn format_status(status: &ReadingStatus) -> &'static str {
         ReadingStatus::PlanToRead => "Plan to Read",
         ReadingStatus::Paused => "Paused",
         ReadingStatus::Abandoned => "Abandoned",
+        ReadingStatus::LibraryOnly => "Library Only",
     }
 }
 

@@ -155,7 +155,7 @@ mod tests {
         match &waiting.status {
             TaskStatus::NeedsConfirmation(message) => assert_eq!(
                 message,
-                "Collection HP has 112 fics. Adding them all would take about 8 min."
+                "Collection HP has 112 fics.\nAdding them all would take about 8 min."
             ),
             other => panic!("expected a confirmation request, got {other:?}"),
         }

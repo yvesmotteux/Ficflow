@@ -21,14 +21,16 @@ pub enum ReadingStatus {
     PlanToRead,
     Paused,
     Abandoned,
+    LibraryOnly,
 }
 
 impl ReadingStatus {
-    pub const ALL: [ReadingStatus; 5] = [
+    pub const ALL: [ReadingStatus; 6] = [
         ReadingStatus::InProgress,
         ReadingStatus::Read,
         ReadingStatus::PlanToRead,
         ReadingStatus::Paused,
         ReadingStatus::Abandoned,
+        ReadingStatus::LibraryOnly,
     ];
 }
