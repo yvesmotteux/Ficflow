@@ -127,6 +127,7 @@ pub fn parse_series_page(series_id: u64, html: &str) -> Result<SeriesPage, Ficfl
             selector!("#main dl.series.meta dl.stats dd.bookmarks"),
         ),
         last_checked_date: Utc::now(),
+        hidden_by_user: false,
         works: series_works(&doc, series_id),
     };
     let mut label = String::new();

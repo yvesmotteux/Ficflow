@@ -138,6 +138,11 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), FicflowError> {
             ALTER TABLE subscription ADD COLUMN title TEXT;
         "#,
         ),
+        M::up(
+            r#"
+            ALTER TABLE series ADD COLUMN hidden_by_user BOOLEAN NOT NULL DEFAULT 0;
+        "#,
+        ),
     ]);
 
     migrations.to_latest(conn)?;

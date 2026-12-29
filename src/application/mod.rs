@@ -48,6 +48,7 @@ pub mod move_shelf;
 pub mod pin_shelf;
 pub mod remove_from_shelf;
 pub mod rename_shelf;
+pub mod set_series_hidden;
 pub mod subscribe;
 pub mod sync_series;
 pub mod unpin_shelf;

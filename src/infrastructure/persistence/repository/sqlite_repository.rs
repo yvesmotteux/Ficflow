@@ -722,6 +722,17 @@ impl SeriesOps for SqliteRepository<'_> {
         Ok(series)
     }
 
+    fn set_series_hidden(&self, series_id: u64, hidden: bool) -> Result<(), FicflowError> {
+        let updated = self.conn.execute(
+            "UPDATE series SET hidden_by_user = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            params![series_id, hidden],
+        )?;
+        if updated == 0 {
+            return Err(FicflowError::SeriesNotFound { series_id });
+        }
+        Ok(())
+    }
+
     fn list_series(&self) -> Result<Vec<Series>, FicflowError> {
         let mut stmt = self
             .conn

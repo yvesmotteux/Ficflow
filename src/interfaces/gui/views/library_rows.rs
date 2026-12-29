@@ -92,6 +92,7 @@ pub fn build_rows(input: &RowInputs) -> Vec<LibraryRow> {
     let matches = |i: usize| rank.contains_key(&i) && matches_search(&fics[i], &query);
 
     let mut groups: Vec<Group> = Vec::new();
+    let mut found_by_series_title: HashSet<usize> = HashSet::new();
     for (s, series) in series.iter().enumerate().filter(|_| group_series) {
         let local: Vec<(u32, usize)> = series
             .works
@@ -102,6 +103,12 @@ pub fn build_rows(input: &RowInputs) -> Vec<LibraryRow> {
             continue;
         }
         let title_match = !query.is_empty() && series.title.to_lowercase().contains(&query);
+        if series.hidden_by_user {
+            if title_match {
+                found_by_series_title.extend(local.iter().map(|&(_, i)| i));
+            }
+            continue;
+        }
         let members: Vec<(u32, usize)> = local
             .iter()
             .copied()
@@ -170,7 +177,7 @@ pub fn build_rows(input: &RowInputs) -> Vec<LibraryRow> {
     let mut entries: Vec<(usize, Entry)> = in_view
         .iter()
         .copied()
-        .filter(|&i| !grouped.contains(&i) && matches(i))
+        .filter(|&i| !grouped.contains(&i) && (matches(i) || found_by_series_title.contains(&i)))
         .map(|i| (rank[&i], Entry::Fic(i)))
         .chain(groups.iter().map(|g| (g.rank, Entry::Group(g))))
         .collect();

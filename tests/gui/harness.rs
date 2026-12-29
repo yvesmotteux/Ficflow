@@ -330,6 +330,20 @@ impl GuiHarness {
         let _ = self.run(raw_input);
     }
 
+    pub fn find_text(&mut self, text: &str) -> Option<egui::Pos2> {
+        fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        let output = self.step_output();
+        output.shapes.iter().find_map(|s| find(&s.shape, text))
+    }
+
     pub fn click_text(&mut self, text: &str, button: egui::PointerButton) -> Vec<String> {
         let texts = self.step_until_settled();
         let pos = texts

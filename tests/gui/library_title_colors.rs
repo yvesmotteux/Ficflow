@@ -33,6 +33,7 @@ mod tests {
             complete: false,
             bookmarks: 0,
             last_checked_date: Utc::now(),
+            hidden_by_user: false,
             works: works
                 .iter()
                 .map(|&(work_id, part)| SeriesWork {
