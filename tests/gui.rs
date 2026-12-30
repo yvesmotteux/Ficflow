@@ -103,3 +103,6 @@ mod subscription_shelf;
 
 #[path = "gui/delete_fics.rs"]
 mod delete_fics;
+
+#[path = "gui/column_widths.rs"]
+mod column_widths;

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use egui::{Align, Color32, Key, Layout, Modifiers, RichText, Sense, Stroke, StrokeKind, Ui};
 use egui_extras::{Column, TableBuilder};
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::super::config::{ColumnKey, SortDirection, SortPref};
 use crate::domain::fanfiction::{ArchiveWarnings, Fanfiction, Rating, ReadingStatus};
@@ -56,6 +56,20 @@ struct TableMemo {
 }
 
 const MEMO_ID: &str = "ficflow-table-memo";
+
+/// egui keeps table widths by position; these put them back on their columns
+/// when the order changes.
+#[derive(Clone, Default)]
+struct ColumnWidths {
+    order: Vec<ColumnKey>,
+    widths: HashMap<ColumnKey, f32>,
+}
+
+fn column_widths_id(columns: &[ColumnKey], auto_fit: bool) -> egui::Id {
+    let mut set = columns.to_vec();
+    set.sort_by_key(|col| *col as u8);
+    egui::Id::unique(("ficflow-column-widths", set, auto_fit))
+}
 
 fn rows_key(
     generation: u64,
@@ -310,14 +324,25 @@ fn build_table(
     scroll_to: Option<usize>,
 ) -> TableOutcome {
     let mut outcome = TableOutcome::default();
+    let ctx = ui.ctx().clone();
+    let widths_id = column_widths_id(visible_columns, auto_fit.is_some());
+    let mut known = ctx
+        .data(|d| d.get_temp::<ColumnWidths>(widths_id))
+        .unwrap_or_default();
     let mut builder = TableBuilder::new(ui)
+        .id_salt(widths_id)
         .striped(true)
         .resizable(true)
         // `click_and_drag` so a quick click still selects but holding+moving
         // initiates a drag (used for dropping rows onto sidebar shelves).
         .sense(Sense::click_and_drag())
         .cell_layout(Layout::left_to_right(Align::Center));
+    if known.order != visible_columns {
+        builder.reset();
+        known.order = visible_columns.to_vec();
+    }
     for (i, col) in visible_columns.iter().enumerate() {
+        let known_width = known.widths.get(col).copied();
         let is_last = i == visible_columns.len() - 1;
         let column = if let Some(natural) = auto_fit
             && is_last
@@ -327,12 +352,14 @@ fn build_table(
             // than its content needs.
             Column::remainder().at_least(natural[i]).clip(true)
         } else if let Some(natural) = auto_fit {
-            Column::initial(natural[i]).at_least(20.0).clip(true)
+            Column::initial(known_width.unwrap_or(natural[i]))
+                .at_least(20.0)
+                .clip(true)
         } else {
             // Overflow path: fixed initial widths for every column,
             // including the last, so the table's total width is the sum
             // of column widths and the wrapping ScrollArea can scroll.
-            Column::initial(default_initial_width(*col))
+            Column::initial(known_width.unwrap_or(default_initial_width(*col)))
                 .at_least(default_at_least(*col))
                 .clip(true)
         };
@@ -343,8 +370,12 @@ fn build_table(
     }
     builder
         .header(HEADER_HEIGHT, |mut header| {
-            for col in visible_columns {
-                header_cell(&mut header, *col, sort, &mut outcome);
+            for (i, col) in visible_columns.iter().enumerate() {
+                let width = header_cell(&mut header, *col, sort, &mut outcome);
+                let fills_the_rest = auto_fit.is_some() && i == visible_columns.len() - 1;
+                if !fills_the_rest {
+                    known.widths.insert(*col, width);
+                }
             }
         })
         .body(|body| {
@@ -420,6 +451,7 @@ fn build_table(
                 }
             });
         });
+    ctx.data_mut(|d| d.insert_temp(widths_id, known));
     outcome
 }
 
@@ -499,7 +531,7 @@ fn header_cell(
     column: ColumnKey,
     sort: &mut SortPref,
     outcome: &mut TableOutcome,
-) {
+) -> f32 {
     // `selectable(false)` keeps the Label from swallowing the click
     // before it reaches the outer cell response (used for sort toggle).
     let (rect, resp) = header.col(|ui| {
@@ -559,6 +591,7 @@ fn header_cell(
             ui.close();
         }
     });
+    rect.width()
 }
 
 /// Longest of (header text, content text) per column, plus padding —
