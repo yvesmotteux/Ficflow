@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use super::config::PersistedView;
+use super::config::LibraryTab;
 use super::format::format_status;
 use crate::domain::fanfiction::{Fanfiction, ReadingStatus};
 use crate::domain::shelf::Shelf;
@@ -58,23 +58,23 @@ impl View {
 
     /// Converts to the persistable subset of views, or `None` for `Tasks`
     /// and `Settings`, which aren't "tabs" worth restoring on next launch.
-    pub fn to_persisted(&self) -> Option<PersistedView> {
+    pub fn tab(&self) -> Option<LibraryTab> {
         match self {
-            View::AllFics => Some(PersistedView::AllFics),
-            View::ByStatus(status) => Some(PersistedView::ByStatus(*status)),
-            View::Shelf(id) => Some(PersistedView::Shelf(*id)),
+            View::AllFics => Some(LibraryTab::AllFics),
+            View::ByStatus(status) => Some(LibraryTab::ByStatus(*status)),
+            View::Shelf(id) => Some(LibraryTab::Shelf(*id)),
             View::Inbox | View::Subscriptions | View::Tasks | View::Settings => None,
         }
     }
 
-    /// Resolves a persisted view against the currently loaded shelves,
-    /// falling back to `None` if a persisted shelf id no longer exists
+    /// Resolves a tab against the currently loaded shelves,
+    /// falling back to `None` if its shelf id no longer exists
     /// (the shelf was deleted since the config was last saved).
-    pub fn from_persisted(persisted: PersistedView, shelves: &[Shelf]) -> Option<Self> {
-        match persisted {
-            PersistedView::AllFics => Some(View::AllFics),
-            PersistedView::ByStatus(status) => Some(View::ByStatus(status)),
-            PersistedView::Shelf(id) => shelves
+    pub fn from_tab(tab: LibraryTab, shelves: &[Shelf]) -> Option<Self> {
+        match tab {
+            LibraryTab::AllFics => Some(View::AllFics),
+            LibraryTab::ByStatus(status) => Some(View::ByStatus(status)),
+            LibraryTab::Shelf(id) => shelves
                 .iter()
                 .any(|s| s.id == id)
                 .then_some(View::Shelf(id)),

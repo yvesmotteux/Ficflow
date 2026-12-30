@@ -1,3 +1,4 @@
+pub mod columns;
 pub mod fanfiction;
 pub mod inbox;
 pub mod repository;

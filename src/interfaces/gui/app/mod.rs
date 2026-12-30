@@ -225,7 +225,7 @@ impl FicflowApp {
         let sort = app_config.default_sort;
         let current_view = app_config
             .last_view
-            .and_then(|pv| View::from_persisted(pv, &cache.shelves))
+            .and_then(|tab| View::from_tab(tab, &cache.shelves))
             .unwrap_or_default();
         let task_executor = TaskExecutor::spawn(
             FetcherSetup {
@@ -968,8 +968,8 @@ impl FicflowApp {
     /// (library-facing) view. Called from both `open_view` and the
     /// sidebar's direct `current_view` mutation (`paint_sidebar`).
     fn persist_current_view(&mut self) {
-        if let Some(persisted) = self.current_view.to_persisted() {
-            self.config.last_view = Some(persisted);
+        if let Some(tab) = self.current_view.tab() {
+            self.config.last_view = Some(tab);
             self.save_config();
         }
     }
