@@ -34,6 +34,10 @@ pub fn claim(library: &Path, show: bool) -> Instance {
     }
 }
 
+pub fn is_running(library: &Path) -> bool {
+    socket_name(library).is_ok_and(|name| Stream::connect(name).is_ok())
+}
+
 pub fn forward_launches(listener: Listener, control: ControlHandle) {
     let spawned = thread::Builder::new()
         .name("ficflow-instance".into())

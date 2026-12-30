@@ -10,7 +10,7 @@ mod format;
 mod library_cache;
 mod selection;
 mod selection_controller;
-mod single_instance;
+pub mod single_instance;
 mod tasks;
 mod theme;
 #[cfg(any(target_os = "linux", windows))]
