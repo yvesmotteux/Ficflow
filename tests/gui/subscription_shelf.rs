@@ -109,6 +109,17 @@ mod tests {
         fixtures::when_fanfiction_added_to_db(conn, &fic).unwrap();
     }
 
+    fn add_deleted_fic(conn: &Connection, id: u64) {
+        add_fic(conn, id);
+        fixtures::when_fanfiction_deleted_from_db(conn, id).unwrap();
+    }
+
+    fn library(h: &GuiHarness) -> Vec<u64> {
+        let mut ids: Vec<u64> = h.app.fics().iter().map(|f| f.id).collect();
+        ids.sort_unstable();
+        ids
+    }
+
     fn new_shelf(conn: &Connection, name: &str) -> u64 {
         SqliteRepository::new(conn)
             .create_shelf(name, None)
@@ -215,8 +226,7 @@ mod tests {
                     add_fic(conn, id);
                 }
                 for id in [10, 22] {
-                    add_fic(conn, id);
-                    fixtures::when_fanfiction_deleted_from_db(conn, id).unwrap();
+                    add_deleted_fic(conn, id);
                 }
                 shelf = new_shelf(conn, "Followed");
             });
@@ -250,6 +260,26 @@ mod tests {
             assert_eq!(h.app.shelf_count(shelf), 4);
             assert_eq!(h.app.visible_ids().len(), 4);
             assert_eq!(h.app.fics().len(), 5);
+        }
+    }
+
+    #[test]
+    fn a_first_import_leaves_out_the_fics_you_deleted() {
+        for target in every_kind() {
+            let server = MockServer::start();
+            let work = given_any_work(&server);
+            serve(
+                &server,
+                &target,
+                2,
+                &[(11, "02 Nov 2026"), (10, "01 Nov 2026")],
+            );
+            let mut h = boot(&server, |conn| add_deleted_fic(conn, 10));
+
+            follow(&mut h, target.clone(), None);
+
+            assert_eq!(library(&h), [11], "{target:?}");
+            work.assert_calls(1);
         }
     }
 
