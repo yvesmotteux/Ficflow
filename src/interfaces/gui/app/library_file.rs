@@ -56,12 +56,15 @@ impl FicflowApp {
 
     /// The move itself waits for the next start, when nothing has the library open.
     pub fn change_library_location(&mut self, folder: PathBuf) {
-        let staying = library_path_in(&self.current_db_path, &folder)
-            .is_ok_and(|target| target == self.current_db_path);
+        let target = library_path_in(&self.current_db_path, &folder).ok();
+        let staying = target.as_ref() == Some(&self.current_db_path);
         self.config.shared.move_library_to = (!staying).then(|| folder.clone());
         self.save_config();
         if !staying {
-            self.active_modal = ActiveModal::ConfirmRestart(folder);
+            self.active_modal = ActiveModal::ConfirmRestart {
+                folder,
+                has_library: target.is_some_and(|target| target.exists()),
+            };
         }
     }
 
@@ -80,7 +83,7 @@ impl FicflowApp {
                 self.toasts
                     .error(
                         "Ficflow couldn't restart by itself. Quit it and open it again \
-                         to move your library.",
+                         to use the new location.",
                     )
                     .duration(None);
             }

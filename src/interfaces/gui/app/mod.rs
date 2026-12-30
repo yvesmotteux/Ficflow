@@ -156,7 +156,7 @@ pub enum ActiveModal {
     AddFic(AddFicState),
     ConfirmQuit,
     ConfirmRestore(PathBuf),
-    ConfirmRestart(PathBuf),
+    ConfirmRestart { folder: PathBuf, has_library: bool },
     ConfirmClearInbox,
     NewSubscription(NewSubscriptionState),
     DeleteSubscription(u64),

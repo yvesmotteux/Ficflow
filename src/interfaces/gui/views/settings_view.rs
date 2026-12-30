@@ -237,7 +237,7 @@ fn draw_general(
     ui.label(RichText::new("Paths").strong());
     info_row(ui, "Library file", paths.library.display().to_string());
     if let Some(folder) = &config.shared.move_library_to {
-        info_row(ui, "Moves after a restart to", folder.display().to_string());
+        info_row(ui, "Location after a restart", folder.display().to_string());
     }
     ui.horizontal(|ui| {
         if ui.button("Change library location").clicked() {

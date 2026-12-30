@@ -8,6 +8,7 @@ mod tests {
     use httpmock::Method::GET;
     use httpmock::MockServer;
 
+    use ficflow::infrastructure::open_configured_db;
     use ficflow::interfaces::gui::View;
     use ficflow::interfaces::gui::restart::{READY, RESTARTED_FLAG};
 
@@ -15,7 +16,7 @@ mod tests {
     use crate::harness::GuiHarness;
 
     const FIC_ON_AO3: u64 = 53960491;
-    const PLANNED: &str = "Moves after a restart to";
+    const PLANNED: &str = "Location after a restart";
     const FAILED: &str = "Ficflow couldn't restart by itself";
 
     fn given_program(h: &GuiHarness, script: &str) {
@@ -93,6 +94,7 @@ mod tests {
 
         h.app.change_library_location(folder.clone());
 
+        assert!(shows(&mut h, "Your library will move to this folder"));
         assert!(shows(&mut h, folder.to_str().unwrap()));
         assert!(shows(&mut h, "Restarting now will stop 1 unfinished task."));
         assert!(restart_now_closes_the_window(&mut h));
@@ -108,6 +110,42 @@ mod tests {
         assert_eq!(h.app.library_path(), folder.join("test.db"));
         assert_eq!(h.app.fics().len(), 1);
         assert!(!old_path.exists());
+    }
+
+    #[test]
+    fn a_folder_that_already_has_a_library_is_opened_and_the_current_one_stays() {
+        let (mut h, folder) = given_library_with_a_fic("http://127.0.0.1:1");
+        let old_path = h.db_path.clone();
+        let there = open_configured_db(&folder.join("test.db")).unwrap();
+        for id in [2, 3] {
+            let fic = fixtures::given_sample_fanfiction(id, &format!("Already there {id}"));
+            fixtures::when_fanfiction_added_to_db(&there, &fic).unwrap();
+        }
+        drop(there);
+        given_program_that_starts(&h);
+
+        h.app.change_library_location(folder.clone());
+
+        assert!(shows(&mut h, "This folder already has a Ficflow library:"));
+        assert!(shows(&mut h, "Ficflow will open that one after a restart."));
+        assert!(shows(&mut h, "stays where it is, unchanged."));
+        assert!(!shows(&mut h, "Your library will move"));
+        assert!(h.find_text("Later").is_some());
+        assert!(restart_now_closes_the_window(&mut h));
+
+        h.app.before_exit();
+        h.restart(vec!["http://127.0.0.1:1".into()]);
+        assert_eq!(h.app.library_path(), folder.join("test.db"));
+        let mut ids: Vec<u64> = h.app.fics().iter().map(|f| f.id).collect();
+        ids.sort();
+        assert_eq!(ids, [2, 3]);
+        let kept: String = open_configured_db(&old_path)
+            .unwrap()
+            .query_row("SELECT group_concat(id) FROM fanfiction", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, "1");
     }
 
     #[test]

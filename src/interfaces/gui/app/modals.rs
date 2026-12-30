@@ -120,11 +120,15 @@ impl FicflowApp {
                     ModalAction::RestoreBackup(backup.clone())
                 })
             }
-            ActiveModal::ConfirmRestart(folder) => {
+            ActiveModal::ConfirmRestart {
+                folder,
+                has_library,
+            } => {
                 let running = self.task_executor.running_count();
-                on_submit(restart_modal::draw_confirm(ctx, folder, running), |()| {
-                    ModalAction::Restart
-                })
+                on_submit(
+                    restart_modal::draw_confirm(ctx, folder, *has_library, running),
+                    |()| ModalAction::Restart,
+                )
             }
             ActiveModal::ConfirmClearInbox => on_submit(
                 inbox_modal::draw_clear_confirm(ctx, self.cache.inbox.len()),
