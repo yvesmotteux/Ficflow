@@ -1,9 +1,9 @@
-use egui::{Button, Context, Grid, Label, RichText, ScrollArea};
+use egui::{Button, Context, Grid, Label, Order, RichText, ScrollArea};
 
 use super::super::super::config::{ColumnKey, LibraryTab};
-use super::{ModalOutcome, action_row, modal_window, show_modal};
+use super::{ModalOutcome, action_row, modal_window, show_modal_in};
 
-const WIDTH: f32 = 280.0;
+const WIDTH: f32 = 320.0;
 const MARGIN: f32 = 60.0;
 const NAMES_SHOWN: usize = 8;
 
@@ -34,6 +34,7 @@ pub fn show(ctx: &Context, open: &mut bool, state: PickerState) -> Outcome {
     let screen = ctx.content_rect();
     let place = this_place(state.tab);
     modal_window(ctx, "Manage Columns")
+        .order(Order::Foreground)
         .open(open)
         .show(ctx, |ui| {
             ui.set_width(WIDTH.min(screen.width() - MARGIN));
@@ -87,7 +88,8 @@ pub fn draw_everywhere_confirm(
     tab_name: &str,
     losing_theirs: &[String],
 ) -> ModalOutcome<()> {
-    show_modal(ctx, "Use these columns everywhere", |ui| {
+    let window = modal_window(ctx, "Columns everywhere").order(Order::Foreground);
+    show_modal_in(ctx, window, |ui| {
         ui.set_width(WIDTH.min(ctx.content_rect().width() - MARGIN));
         ui.label("Every tab and shelf will use the columns, order and sorting of:");
         ui.add(Label::new(RichText::new(tab_name).strong()).truncate());
