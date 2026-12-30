@@ -7,9 +7,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{fs, io, thread};
 
-// SQLite writes two sidecar files next to the database in WAL mode; any move
-// or delete of the database has to account for them.
-const SIDECAR_SUFFIXES: [&str; 2] = ["-wal", "-shm"];
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 // Single canonical path to obtain a ready-to-use Connection: create the parent
@@ -33,36 +30,37 @@ pub fn open_configured_db(path: &Path) -> Result<Connection, FicflowError> {
     Ok(conn)
 }
 
-/// Moves the library file (and its `-wal`/`-shm` sidecars) from `from` to `to`.
-/// On Linux a plain rename keeps a live connection's open descriptors valid
-/// through the next restart; if the destination is on another filesystem the
-/// rename fails, so we fall back to copy-then-remove.
-pub fn relocate_library(from: &Path, to: &Path) -> Result<(), FicflowError> {
-    if let Some(parent) = to.parent() {
-        fs::create_dir_all(parent)?;
+/// Moves the library into `folder`, keeping its file name, and returns the new
+/// path once `remember` has saved it. A library already there is adopted as-is
+/// rather than overwritten, and with no library yet there is nothing to move.
+/// Ficflow must not have the library open: changes made during the move are lost.
+pub fn move_library_into(
+    current: &Path,
+    folder: &Path,
+    remember: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<PathBuf, FicflowError> {
+    let target = library_path_in(current, folder)?;
+    let moving = target != current && !target.exists() && current.exists();
+    if moving {
+        copy_library(current, &target)?;
     }
-    move_file(from, to)?;
-    for suffix in SIDECAR_SUFFIXES {
-        let from_sidecar = sidecar(from, suffix);
-        if from_sidecar.exists() {
-            move_file(&from_sidecar, &sidecar(to, suffix))?;
+    if let Err(err) = remember(&target) {
+        if moving {
+            remove_library(&target);
         }
+        return Err(err.into());
     }
-    Ok(())
+    if moving {
+        remove_library(current);
+    }
+    Ok(target)
 }
 
-/// Moves the library into `folder`, keeping its file name, and returns the new
-/// path. A library already at that path is adopted as-is rather than overwritten,
-/// and with no library yet there is nothing to move.
-pub fn move_library_into(current: &Path, folder: &Path) -> Result<PathBuf, FicflowError> {
+pub fn library_path_in(current: &Path, folder: &Path) -> Result<PathBuf, FicflowError> {
     let file_name = current.file_name().ok_or_else(|| {
         FicflowError::InvalidInput(format!("{} is not a library file", current.display()))
     })?;
-    let target = folder.join(file_name);
-    if target != current && !target.exists() && current.exists() {
-        relocate_library(current, &target)?;
-    }
-    Ok(target)
+    Ok(folder.join(file_name))
 }
 
 /// Replaces the library at `current` with `backup`. On any error the current
@@ -134,6 +132,21 @@ fn not_a_library() -> FicflowError {
     FicflowError::Other("this file isn't a Ficflow library".into())
 }
 
+fn copy_library(from: &Path, to: &Path) -> Result<(), FicflowError> {
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let unfinished = sidecar(to, "-moving");
+    remove_library(&unfinished);
+    let copied = copy_database(from, &unfinished)
+        .and_then(|()| Ok(fs::rename(&unfinished, to)?))
+        .and_then(|()| sync_folder(to));
+    if copied.is_err() {
+        remove_library(&unfinished);
+    }
+    copied
+}
+
 /// One SQLite transaction on `to`: it lands entirely or not at all, even when
 /// other connections have `to` open.
 fn copy_database(from: &Path, to: &Path) -> Result<(), FicflowError> {
@@ -174,17 +187,19 @@ fn copy_contents(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn move_file(from: &Path, to: &Path) -> Result<(), FicflowError> {
-    match fs::rename(from, to) {
-        Ok(()) => Ok(()),
-        // Cross-device rename isn't allowed; copy then delete the original.
-        Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
-            fs::copy(from, to)?;
-            fs::remove_file(from)?;
-            Ok(())
-        }
-        Err(err) => Err(err.into()),
+// The old copy is deleted right after a move, so the new name must survive a
+// power cut.
+#[cfg(unix)]
+fn sync_folder(file: &Path) -> Result<(), FicflowError> {
+    match file.parent() {
+        Some(folder) if folder != Path::new("") => Ok(fs::File::open(folder)?.sync_all()?),
+        _ => Ok(()),
     }
+}
+
+#[cfg(not(unix))]
+fn sync_folder(_file: &Path) -> Result<(), FicflowError> {
+    Ok(())
 }
 
 fn remove_library(path: &Path) {

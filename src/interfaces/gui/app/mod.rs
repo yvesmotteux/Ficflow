@@ -79,6 +79,8 @@ use super::views::{
 };
 use crate::interfaces::utils::url_parser::{marked_for_later_list, subscriptions_list};
 
+use library_file::move_library_if_asked;
+
 const SUBSCRIPTION_CHECK_EVERY: ChronoDuration = ChronoDuration::hours(6);
 
 pub struct FicflowApp {
@@ -103,6 +105,7 @@ pub struct FicflowApp {
     task_executor: TaskExecutor,
     fetcher_setup: FetcherSetup,
     refresh_schedule: Option<RefreshSchedule>,
+    move_error: Option<String>,
     quit_confirmed: bool,
     task_filter: TaskFilter,
     settings_tab: settings_view::SettingsTab,
@@ -204,7 +207,7 @@ impl FicflowApp {
     }
 
     pub fn without_window(config: FicflowConfig) -> Result<Self, InitError> {
-        let app_config = AppConfig::load();
+        let mut app_config = AppConfig::load();
         let db_path = match &config.db_path {
             Some(path) => path.clone(),
             None => app_config
@@ -212,6 +215,7 @@ impl FicflowApp {
                 .resolved_db_path()
                 .map_err(InitError::Database)?,
         };
+        let (db_path, move_error) = move_library_if_asked(&mut app_config, db_path);
         let epubs = EpubFolder::new(match config.epub_dir {
             Some(dir) => dir,
             None => resolve_epub_dir().map_err(InitError::Database)?,
@@ -261,6 +265,7 @@ impl FicflowApp {
             task_executor,
             fetcher_setup,
             refresh_schedule: config.background_refresh,
+            move_error,
             quit_confirmed: false,
             task_filter: TaskFilter::default(),
             settings_tab: settings_view::SettingsTab::default(),
@@ -296,6 +301,9 @@ impl FicflowApp {
         self.chrome.forget_textures();
         self.initial_window_state_applied = false;
         self.toasts.dismiss_all_toasts();
+        if let Some(error) = self.move_error.take() {
+            self.toasts.error(error).duration(None);
+        }
         *self.window.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctx.clone());
     }
 
@@ -460,6 +468,10 @@ impl FicflowApp {
     // ---- Read-only accessors ----
     // Kept narrow on purpose: tests should drive behaviour via the same
     // public methods the GUI uses, not by mutating internal fields.
+
+    pub fn library_path(&self) -> &std::path::Path {
+        &self.current_db_path
+    }
 
     pub fn fics(&self) -> &[Fanfiction] {
         &self.cache.fics

@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use super::*;
-use crate::infrastructure::persistence::database::connection::{CheckedBackup, move_library_into};
+use crate::infrastructure::persistence::database::connection::{
+    CheckedBackup, library_path_in, move_library_into,
+};
 
 impl FicflowApp {
     /// Fold the write-ahead log back into the main database file on exit so a
@@ -52,21 +54,15 @@ impl FicflowApp {
         }
     }
 
-    /// Takes effect on the next restart.
-    pub(super) fn change_library_location(&mut self, folder: PathBuf) {
-        match move_library_into(&self.current_db_path, &folder) {
-            Ok(target) if target == self.current_db_path => {}
-            Ok(target) => {
-                self.config.shared.library_path = Some(target.clone());
-                self.current_db_path = target;
-                self.save_config();
-                self.toasts
-                    .info("Library location updated — restart Ficflow to load it.");
-            }
-            Err(err) => {
-                self.toasts
-                    .error(format!("Couldn't move the library: {}", err));
-            }
+    /// The move itself waits for the next start, when nothing has the library open.
+    pub fn change_library_location(&mut self, folder: PathBuf) {
+        let staying = library_path_in(&self.current_db_path, &folder)
+            .is_ok_and(|target| target == self.current_db_path);
+        self.config.shared.move_library_to = (!staying).then_some(folder);
+        self.save_config();
+        if !staying {
+            self.toasts
+                .info("Library location updated — restart Ficflow to load it.");
         }
     }
 
@@ -110,5 +106,34 @@ impl FicflowApp {
         }
         details_panel::forget_drafts(ctx);
         self.refresh_shelf_members();
+    }
+}
+
+pub(super) fn move_library_if_asked(
+    config: &mut AppConfig,
+    library: PathBuf,
+) -> (PathBuf, Option<String>) {
+    let Some(folder) = config.shared.move_library_to.take() else {
+        return (library, None);
+    };
+    let moved = move_library_into(&library, &folder, |target| {
+        let previous = config.shared.library_path.replace(target.to_path_buf());
+        config
+            .save()
+            .inspect_err(|_| config.shared.library_path = previous)
+    });
+    match moved {
+        Ok(target) => (target, None),
+        Err(err) => {
+            log::error!("couldn't move the library: {err}");
+            if let Err(err) = config.save() {
+                log::warn!("Failed to save config: {err}");
+            }
+            let error = format!(
+                "Couldn't move the library to {}, it stays where it was: {err}",
+                folder.display()
+            );
+            (library, Some(error))
+        }
     }
 }

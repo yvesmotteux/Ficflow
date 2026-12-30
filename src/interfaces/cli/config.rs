@@ -31,10 +31,11 @@ pub fn run(command: ConfigCommand) -> ExitCode {
 fn change_library_location(folder: &Path) -> Result<PathBuf, FicflowError> {
     let mut config = Config::load();
     let current = config.resolved_db_path()?;
-    let target = move_library_into(&current, &std::path::absolute(folder)?)?;
-    config.library_path = Some(target.clone());
-    config.save()?;
-    Ok(target)
+    move_library_into(&current, &std::path::absolute(folder)?, |target| {
+        config.library_path = Some(target.to_path_buf());
+        config.move_library_to = None;
+        config.save()
+    })
 }
 
 fn show() -> ExitCode {

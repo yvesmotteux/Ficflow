@@ -1,6 +1,7 @@
 use rusqlite::Connection;
 use std::error::Error;
 use std::fs;
+use std::io;
 use std::ops::RangeInclusive;
 use std::path::Path;
 use tempfile::TempDir;
@@ -10,49 +11,10 @@ use crate::common::{assertions, fixtures};
 #[cfg(test)]
 mod tests {
     use ficflow::infrastructure::persistence::database::connection::{
-        open_configured_db, relocate_library, restore_backup,
+        move_library_into, open_configured_db, restore_backup,
     };
 
     use super::*;
-
-    #[test]
-    fn relocate_moves_database_and_sidecars_and_preserves_data() -> Result<(), Box<dyn Error>> {
-        let src_dir = TempDir::new()?;
-        let from = src_dir.path().join("fanfictions.db");
-        let conn = open_configured_db(&from)?;
-        let fic = fixtures::given_sample_fanfiction(1, "Relocated Fic");
-        fixtures::when_fanfiction_added_to_db(&conn, &fic)?;
-        drop(conn);
-        fs::write(src_dir.path().join("fanfictions.db-wal"), b"wal")?;
-        fs::write(src_dir.path().join("fanfictions.db-shm"), b"shm")?;
-
-        let dest_dir = TempDir::new()?;
-        let to = dest_dir.path().join("moved.db");
-        relocate_library(&from, &to)?;
-
-        assert!(!from.exists());
-        assert!(to.exists());
-        assert!(dest_dir.path().join("moved.db-wal").exists());
-        assert!(dest_dir.path().join("moved.db-shm").exists());
-
-        let moved = open_configured_db(&to)?;
-        assertions::then_fanfiction_was_added(&moved, &fic)?;
-        Ok(())
-    }
-
-    #[test]
-    fn relocate_creates_missing_destination_directory() -> Result<(), Box<dyn Error>> {
-        let src_dir = TempDir::new()?;
-        let from = src_dir.path().join("fanfictions.db");
-        drop(open_configured_db(&from)?);
-
-        let dest_dir = TempDir::new()?;
-        let to = dest_dir.path().join("nested").join("deeper").join("lib.db");
-        relocate_library(&from, &to)?;
-
-        assert!(to.exists());
-        Ok(())
-    }
 
     #[test]
     fn restore_overwrites_current_with_backup_and_clears_sidecars() -> Result<(), Box<dyn Error>> {
@@ -245,6 +207,54 @@ mod tests {
             let reopened = open_configured_db(&library).expect(name);
             assert_eq!(fic_ids(&reopened), (1..=20).collect::<Vec<_>>(), "{name}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn moving_the_library_takes_its_pending_changes_along() -> Result<(), Box<dyn Error>> {
+        let dir = TempDir::new()?;
+        let source = dir.path().join("source.db");
+        let open = open_configured_db(&source)?;
+        add_fics(&open, 1..=3);
+        let old_dir = TempDir::new()?;
+        let library = old_dir.path().join("library.db");
+        fs::copy(&source, &library)?;
+        fs::copy(
+            dir.path().join("source.db-wal"),
+            old_dir.path().join("library.db-wal"),
+        )?;
+        let new_dir = TempDir::new()?;
+        let folder = new_dir.path().join("nested").join("deeper");
+
+        let mut remembered = None;
+        let moved = move_library_into(&library, &folder, |target| {
+            assert!(library.exists() && target.exists());
+            remembered = Some(target.to_path_buf());
+            Ok(())
+        })?;
+
+        assert_eq!(moved, folder.join("library.db"));
+        assert_eq!(remembered, Some(moved.clone()));
+        assert!(files_in(old_dir.path()).is_empty());
+        assert_eq!(files_in(&folder), ["library.db"]);
+        assert_eq!(fic_ids(&open_configured_db(&moved)?), [1, 2, 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_move_that_cannot_be_remembered_changes_nothing() -> Result<(), Box<dyn Error>> {
+        let old_dir = TempDir::new()?;
+        let library = old_dir.path().join("library.db");
+        given_library(&library, 1..=3);
+        let new_dir = TempDir::new()?;
+
+        let moved = move_library_into(&library, new_dir.path(), |_| {
+            Err(io::Error::other("the settings can't be saved"))
+        });
+
+        assert!(moved.is_err());
+        assert!(files_in(new_dir.path()).is_empty());
+        assert_eq!(fic_ids(&open_configured_db(&library)?), [1, 2, 3]);
         Ok(())
     }
 }

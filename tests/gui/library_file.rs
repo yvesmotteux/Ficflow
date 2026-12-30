@@ -299,4 +299,61 @@ mod tests {
         h.step_n(3);
         assert!(!shows_draft(&mut h));
     }
+
+    #[test]
+    fn a_moved_library_keeps_every_change_made_before_the_restart() {
+        let ao3 = WaitingAo3::start();
+        let (mut h, _) = given_backup_of_20_fics(0, &ao3.url);
+        let old_path = h.db_path.clone();
+        let folder = old_path.parent().unwrap().join("elsewhere");
+        h.app.submit_add_fic(FIC_ON_AO3.to_string());
+        ao3.wait_until_asked();
+
+        h.app.change_library_location(folder.clone());
+        h.app.create_shelf("After choosing").unwrap();
+        assert_eq!(h.app.library_path(), old_path);
+        ao3.answer();
+        assert!(h.wait_for_tasks(600));
+        h.app.before_exit();
+        h.restart(vec![NO_AO3.into()]);
+
+        assert_eq!(h.app.library_path(), folder.join("test.db"));
+        let expected: Vec<u64> = (1..=20).chain([FIC_ON_AO3]).collect();
+        assert_eq!(shown_ids(&h), expected);
+        assert_eq!(h.app.shelves().len(), 1);
+        assert!(!old_path.exists());
+        assert_eq!(fic_ids(&folder.join("test.db")), expected);
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_moved_stays_in_use_and_says_so() {
+        let (mut h, backup) = given_backup_of_20_fics(5, NO_AO3);
+        let old_path = h.db_path.clone();
+        h.app.change_library_location(backup.join("not a folder"));
+        h.app.before_exit();
+        h.restart(vec![NO_AO3.into()]);
+        h.step_n(3);
+
+        assert_eq!(h.app.library_path(), old_path);
+        assert_eq!(h.app.fics().len(), 25);
+        let shown = h.step_output();
+        assert!(format!("{:?}", shown.shapes).contains("it stays where it was"));
+
+        h.restart(vec![NO_AO3.into()]);
+        assert_eq!(h.app.library_path(), old_path);
+    }
+
+    #[test]
+    fn choosing_the_current_folder_cancels_a_move() {
+        let (mut h, _) = given_backup_of_20_fics(0, NO_AO3);
+        let old_path = h.db_path.clone();
+        let folder = old_path.parent().unwrap().to_path_buf();
+        h.app.change_library_location(folder.join("elsewhere"));
+
+        h.app.change_library_location(folder);
+        h.restart(vec![NO_AO3.into()]);
+
+        assert_eq!(h.app.library_path(), old_path);
+        assert!(old_path.exists());
+    }
 }

@@ -40,13 +40,14 @@ pub use view::View;
 const BACKGROUND_TICK: Duration = Duration::from_secs(30);
 
 pub fn run_gui(start_without_window: bool) -> ExitCode {
-    let listener = match AppConfig::load().shared.resolved_db_path() {
-        Ok(library) => match single_instance::claim(&library, !start_without_window) {
+    let library = AppConfig::load().shared.resolved_db_path().ok();
+    let mut listener = None;
+    if let Some(library) = &library {
+        match single_instance::claim(library, !start_without_window) {
             Instance::AlreadyRunning => return ExitCode::SUCCESS,
-            Instance::First(listener) => listener,
-        },
-        Err(_) => None,
-    };
+            Instance::First(claimed) => listener = claimed,
+        }
+    }
     let app = match FicflowApp::without_window(FicflowConfig::default()) {
         Ok(app) => Rc::new(RefCell::new(app)),
         Err(err) => {
@@ -54,6 +55,12 @@ pub fn run_gui(start_without_window: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if library.is_some_and(|library| library != app.borrow().library_path()) {
+        match single_instance::claim(app.borrow().library_path(), !start_without_window) {
+            Instance::AlreadyRunning => return ExitCode::SUCCESS,
+            Instance::First(claimed) => listener = claimed,
+        }
+    }
     if let Some(listener) = listener {
         single_instance::forward_launches(listener, app.borrow().control());
     }
