@@ -3,6 +3,12 @@ use std::path::PathBuf;
 
 pub const BACKGROUND_FLAG: &str = "--background";
 
+pub fn this_program() -> Option<PathBuf> {
+    std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+}
+
 #[derive(Clone, Debug)]
 pub struct LoginStart {
     #[cfg(not(windows))]
@@ -12,9 +18,7 @@ pub struct LoginStart {
 
 impl LoginStart {
     pub fn for_this_user() -> Option<Self> {
-        let program = std::env::var_os("APPIMAGE")
-            .map(PathBuf::from)
-            .or_else(|| std::env::current_exe().ok())?;
+        let program = this_program()?;
         #[cfg(not(windows))]
         {
             let entry = dirs_next::config_dir()?.join("autostart/ficflow.desktop");
