@@ -24,6 +24,7 @@ enum ModalAction {
     },
     AddFic(AddRequest),
     RestoreBackup(PathBuf),
+    Restart,
     ClearInbox,
     Subscribe {
         target: SubscriptionTarget,
@@ -119,6 +120,12 @@ impl FicflowApp {
                     ModalAction::RestoreBackup(backup.clone())
                 })
             }
+            ActiveModal::ConfirmRestart(folder) => {
+                let running = self.task_executor.running_count();
+                on_submit(restart_modal::draw_confirm(ctx, folder, running), |()| {
+                    ModalAction::Restart
+                })
+            }
             ActiveModal::ConfirmClearInbox => on_submit(
                 inbox_modal::draw_clear_confirm(ctx, self.cache.inbox.len()),
                 |()| ModalAction::ClearInbox,
@@ -191,6 +198,7 @@ impl FicflowApp {
                 self.task_executor.enqueue_import(source)
             }
             ModalAction::RestoreBackup(backup) => self.restore_library_backup(ctx, &backup),
+            ModalAction::Restart => self.restart(ctx),
             ModalAction::ClearInbox => {
                 if let Err(err) = self.clear_inbox() {
                     self.toasts.error(err.to_string());

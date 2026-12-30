@@ -112,3 +112,6 @@ mod column_widths;
 
 #[path = "gui/own_columns.rs"]
 mod own_columns;
+
+#[path = "gui/restart.rs"]
+mod restart;
