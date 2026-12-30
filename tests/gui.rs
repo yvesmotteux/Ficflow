@@ -97,3 +97,6 @@ mod background;
 
 #[path = "gui/subscription_shelf.rs"]
 mod subscription_shelf;
+
+#[path = "gui/delete_fics.rs"]
+mod delete_fics;

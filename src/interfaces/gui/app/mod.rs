@@ -1353,6 +1353,7 @@ impl FicflowApp {
     fn handle_bulk_delete(&mut self, ids: &[u64]) {
         let total = ids.len();
         let epubs = self.epubs.clone();
+        self.clear_selection();
         let deleted: Vec<u64> = self.mutate(|repo| {
             ids.iter()
                 .filter(|id| delete_fic::delete_fic(repo, &epubs, **id).is_ok())
@@ -1372,6 +1373,5 @@ impl FicflowApp {
             self.toasts
                 .error(format!("{}/{} deletions failed", errors, total));
         }
-        self.clear_selection();
     }
 }
