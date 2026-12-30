@@ -80,7 +80,7 @@ cargo build --release
 ## Features (Planned, the order is approximate)
 
 - [x] opt-in option to back up the epub files of all fanfictions added to the database (done, but still needs testing once AO3 re-enables EPUB downloads; they are temporarily replaced by HTML)
-- [ ] column management per tab (include per shelf or not?)
+- [x] column management per tab and per shelf
 - [ ] Create a mobile phone app
 
 ## Contributing
