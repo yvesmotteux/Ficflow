@@ -74,7 +74,7 @@ pub fn install_fonts(ctx: &Context) {
         .insert(0, COMFORTAA_FAMILY.to_owned());
     fonts.families.insert(
         FontFamily::Name(NEUE_FAMILY.into()),
-        vec![NEUE_FAMILY.to_owned()],
+        vec![NEUE_FAMILY.to_owned(), COMFORTAA_FAMILY.to_owned()],
     );
 
     // Fallbacks for glyphs Comfortaa doesn't carry (sidebar icons

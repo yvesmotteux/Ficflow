@@ -41,14 +41,14 @@ mod tests {
         h.app.open_view(shelf.clone());
         click(&mut h, "Manage Columns");
         let shown = click(&mut h, "Words");
-        assert!(!shown.contains(&"Manage Columns \u{2022}".to_string()));
+        assert!(!shown.contains(&"Manage Columns \u{25CF}".to_string()));
         for view in [&View::AllFics, &reading, &shelf] {
             assert!(columns_in(&mut h, view).contains(&ColumnKey::Words));
         }
 
         let shared = columns_in(&mut h, &shelf);
         let shown = click(&mut h, "Own columns for this shelf");
-        assert!(shown.contains(&"Manage Columns \u{2022}".to_string()));
+        assert!(shown.contains(&"Manage Columns \u{25CF}".to_string()));
         assert_eq!(h.app.column_setup().columns, shared);
 
         click(&mut h, "Author");
@@ -72,7 +72,7 @@ mod tests {
         assert_eq!(columns_in(&mut h, &View::AllFics), shared);
 
         h.app.open_view(shelf.clone());
-        click(&mut h, "Manage Columns \u{2022}");
+        click(&mut h, "Manage Columns \u{25CF}");
         click(&mut h, "Shared columns");
         assert_eq!(h.app.column_setup().columns, shared);
         h.restart(vec![OFFLINE.into()]);
@@ -118,7 +118,7 @@ mod tests {
         let shown = click(&mut h, "Manage Columns\u{2026}");
         assert!(shown.contains(&"Shared columns".to_string()));
         click(&mut h, "Own columns for this shelf");
-        click(&mut h, "Manage Columns \u{2022}");
+        click(&mut h, "Manage Columns \u{25CF}");
 
         h.click_text("Reads", Secondary);
         click(&mut h, "Remove from this shelf");
@@ -237,6 +237,32 @@ mod tests {
             assert_eq!(columns, [ColumnKey::Words, ColumnKey::Title]);
             assert_eq!(h.app.sort().column, ColumnKey::Words);
             assert!(!h.app.has_own_columns());
+        }
+    }
+
+    #[test]
+    fn a_long_shelf_name_leaves_the_header_buttons_in_reach() {
+        let (mut h, _) = given_library_with_shelf();
+        let name = "Everything to reread one rainy weekend ".repeat(4);
+        h.app.create_shelf(&name).unwrap();
+        let shelf = h.app.shelves().iter().find(|s| s.name != "Long fics");
+        let view = View::Shelf(shelf.unwrap().id);
+        for (width, opens) in [(1100.0, true), (700.0, false), (450.0, true)] {
+            h.step_with_input(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 600.0),
+                )),
+                ..Default::default()
+            });
+            h.app.open_view(view.clone());
+            let button = if width > 1000.0 {
+                "Manage Columns"
+            } else {
+                "\u{2261}"
+            };
+            let shown = click(&mut h, button);
+            assert_eq!(shown.contains(&"Shared columns".to_string()), opens);
         }
     }
 }
