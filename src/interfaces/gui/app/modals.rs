@@ -31,6 +31,7 @@ enum ModalAction {
         restore_deleted: bool,
     },
     Unsubscribe(u64),
+    UseColumnsEverywhere(LibraryTab),
     Quit,
 }
 
@@ -142,6 +143,23 @@ impl FicflowApp {
                     |()| ModalAction::Unsubscribe(id),
                 )
             }
+            ActiveModal::ConfirmColumnsEverywhere(tab) => {
+                let tab = *tab;
+                let shelves = &self.cache.shelves;
+                let tab_name = View::from(tab).name(shelves);
+                let mut losing_theirs: Vec<String> = self
+                    .cache
+                    .own_columns
+                    .keys()
+                    .filter(|other| **other != tab)
+                    .map(|other| View::from(*other).name(shelves))
+                    .collect();
+                losing_theirs.sort_by_key(|name| name.to_lowercase());
+                on_submit(
+                    column_picker::draw_everywhere_confirm(ctx, &tab_name, &losing_theirs),
+                    |()| ModalAction::UseColumnsEverywhere(tab),
+                )
+            }
         };
         if !matches!(action, ModalAction::None) {
             self.active_modal = ActiveModal::None;
@@ -183,6 +201,7 @@ impl FicflowApp {
                 restore_deleted,
             } => self.subscribe_to(target, shelf_id, restore_deleted),
             ModalAction::Unsubscribe(id) => self.unsubscribe(id),
+            ModalAction::UseColumnsEverywhere(tab) => self.use_columns_everywhere(tab),
             ModalAction::Quit => {
                 self.confirm_quit();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -203,6 +222,7 @@ impl FicflowApp {
                 tab,
                 tab_name: &self.current_view.name(&self.cache.shelves),
                 own,
+                any_own: !self.cache.own_columns.is_empty(),
                 visible_columns: &setup.columns,
             },
         );
@@ -211,6 +231,9 @@ impl FicflowApp {
             column_picker::Outcome::SetOwn(own) => self.set_own_columns(own),
             column_picker::Outcome::SetVisible(column, visible) => {
                 self.change_columns(|setup| setup.set_visible(column, visible));
+            }
+            column_picker::Outcome::UseEverywhere => {
+                self.active_modal = ActiveModal::ConfirmColumnsEverywhere(tab);
             }
         }
     }

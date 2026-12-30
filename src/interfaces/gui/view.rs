@@ -76,12 +76,18 @@ impl View {
     /// (the shelf was deleted since the config was last saved).
     pub fn from_tab(tab: LibraryTab, shelves: &[Shelf]) -> Option<Self> {
         match tab {
-            LibraryTab::AllFics => Some(View::AllFics),
-            LibraryTab::ByStatus(status) => Some(View::ByStatus(status)),
-            LibraryTab::Shelf(id) => shelves
-                .iter()
-                .any(|s| s.id == id)
-                .then_some(View::Shelf(id)),
+            LibraryTab::Shelf(id) if !shelves.iter().any(|s| s.id == id) => None,
+            _ => Some(tab.into()),
+        }
+    }
+}
+
+impl From<LibraryTab> for View {
+    fn from(tab: LibraryTab) -> Self {
+        match tab {
+            LibraryTab::AllFics => View::AllFics,
+            LibraryTab::ByStatus(status) => View::ByStatus(status),
+            LibraryTab::Shelf(id) => View::Shelf(id),
         }
     }
 }

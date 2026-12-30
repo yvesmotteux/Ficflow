@@ -200,4 +200,43 @@ mod tests {
         h.restart(vec![OFFLINE.into()]);
         assert!(columns_in(&mut h, &shelf).contains(&ColumnKey::Hits));
     }
+
+    #[test]
+    fn using_columns_everywhere_asks_first_and_replaces_every_other_choice() {
+        let (mut h, shelf) = given_library_with_shelf();
+        let reading = View::ByStatus(ReadingStatus::InProgress);
+        h.app.open_view(View::AllFics);
+        click(&mut h, "Manage Columns");
+        click(&mut h, "Use these columns everywhere");
+        assert!(h.find_text("Use everywhere").is_none());
+
+        h.app.open_view(reading.clone());
+        h.app.set_own_columns(true);
+        h.app
+            .change_columns(|setup| setup.set_visible(ColumnKey::Hits, true));
+        h.app.open_view(shelf.clone());
+        h.app.set_own_columns(true);
+        h.app
+            .change_columns(|setup| setup.columns = vec![ColumnKey::Words, ColumnKey::Title]);
+        h.app.set_sort(ColumnKey::Words, SortDirection::Ascending);
+
+        let shown = click(&mut h, "Use these columns everywhere");
+        assert!(shown.contains(&"\u{2022} In Progress".to_string()));
+        assert!(!shown.contains(&"\u{2022} Long fics".to_string()));
+        click(&mut h, "Cancel");
+        assert!(columns_in(&mut h, &reading).contains(&ColumnKey::Hits));
+
+        h.app.open_view(shelf.clone());
+        click(&mut h, "Use these columns everywhere");
+        h.app.open_view(View::AllFics);
+        click(&mut h, "Use everywhere");
+
+        h.restart(vec![OFFLINE.into()]);
+        for view in [&View::AllFics, &reading, &shelf] {
+            let columns = columns_in(&mut h, view);
+            assert_eq!(columns, [ColumnKey::Words, ColumnKey::Title]);
+            assert_eq!(h.app.sort().column, ColumnKey::Words);
+            assert!(!h.app.has_own_columns());
+        }
+    }
 }

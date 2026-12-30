@@ -23,6 +23,7 @@ use crate::application::{
     add_to_shelf::add_to_shelf,
     clear_inbox::clear_inbox,
     create_shelf::create_shelf,
+    delete_all_own_columns::delete_all_own_columns,
     delete_fic,
     delete_inbox_message::delete_inbox_message,
     delete_own_columns::delete_own_columns,
@@ -154,6 +155,7 @@ pub enum ActiveModal {
     ConfirmClearInbox,
     NewSubscription(NewSubscriptionState),
     DeleteSubscription(u64),
+    ConfirmColumnsEverywhere(LibraryTab),
 }
 
 /// Explicit wiring so embedders and integration tests can inject a
@@ -561,6 +563,14 @@ impl FicflowApp {
             self.store_own_columns(|repo| save_own_columns(repo, tab, &setup));
         } else {
             self.store_own_columns(|repo| delete_own_columns(repo, tab));
+        }
+    }
+
+    fn use_columns_everywhere(&mut self, tab: LibraryTab) {
+        let setup = self.columns_of(tab);
+        if self.store_own_columns(|repo| delete_all_own_columns(repo)) {
+            self.config.set_shared_columns(setup);
+            self.save_config();
         }
     }
 

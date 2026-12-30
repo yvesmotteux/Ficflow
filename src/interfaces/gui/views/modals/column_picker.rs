@@ -1,15 +1,17 @@
-use egui::{Context, Grid, Label, RichText, ScrollArea};
+use egui::{Button, Context, Grid, Label, RichText, ScrollArea};
 
 use super::super::super::config::{ColumnKey, LibraryTab};
-use super::modal_window;
+use super::{ModalOutcome, action_row, modal_window, show_modal};
 
 const WIDTH: f32 = 280.0;
 const MARGIN: f32 = 60.0;
+const NAMES_SHOWN: usize = 8;
 
 pub struct PickerState<'a> {
     pub tab: LibraryTab,
     pub tab_name: &'a str,
     pub own: bool,
+    pub any_own: bool,
     pub visible_columns: &'a [ColumnKey],
 }
 
@@ -17,6 +19,7 @@ pub enum Outcome {
     None,
     SetOwn(bool),
     SetVisible(ColumnKey, bool),
+    UseEverywhere,
 }
 
 pub fn this_place(tab: LibraryTab) -> &'static str {
@@ -67,7 +70,38 @@ pub fn show(ctx: &Context, open: &mut bool, state: PickerState) -> Outcome {
                             .to_string()
                     };
                     ui.label(RichText::new(applies_to).weak());
+                    ui.add_space(6.0);
+                    let everywhere = ui
+                        .add_enabled(state.any_own, Button::new("Use these columns everywhere"))
+                        .on_disabled_hover_text("Every tab and shelf already uses these columns.");
+                    if everywhere.clicked() {
+                        outcome = Outcome::UseEverywhere;
+                    }
                 });
         });
     outcome
+}
+
+pub fn draw_everywhere_confirm(
+    ctx: &Context,
+    tab_name: &str,
+    losing_theirs: &[String],
+) -> ModalOutcome<()> {
+    show_modal(ctx, "Use these columns everywhere", |ui| {
+        ui.set_width(WIDTH.min(ctx.content_rect().width() - MARGIN));
+        ui.label("Every tab and shelf will use the columns, order and sorting of:");
+        ui.add(Label::new(RichText::new(tab_name).strong()).truncate());
+        if !losing_theirs.is_empty() {
+            ui.add_space(6.0);
+            ui.label("These will lose their own columns:");
+            for name in losing_theirs.iter().take(NAMES_SHOWN) {
+                ui.add(Label::new(format!("\u{2022} {name}")).truncate());
+            }
+            if losing_theirs.len() > NAMES_SHOWN {
+                ui.label(format!("and {} more", losing_theirs.len() - NAMES_SHOWN));
+            }
+        }
+        ui.add_space(6.0);
+        action_row(ui, "Use everywhere", true, None, || ())
+    })
 }
