@@ -38,6 +38,7 @@ use super::{
     lock,
 };
 
+#[derive(Clone)]
 pub struct FetcherSetup {
     pub urls: Vec<String>,
     pub max_cycles: u32,
@@ -79,6 +80,11 @@ pub fn run(
             return;
         }
     };
+    let writes = Arc::clone(&shared);
+    if let Err(err) = conn.commit_hook(Some(move || writes.writes_refused.load(Ordering::SeqCst))) {
+        log::error!("task worker couldn't guard the library: {}", err);
+        return;
+    }
     let fetcher = match Ao3Fetcher::with_min_gap(
         setup.urls,
         setup.max_cycles,

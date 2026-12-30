@@ -8,6 +8,7 @@ use super::executor::confirm;
 use crate::error::FicflowError;
 use crate::infrastructure::config::{Config, DB_PATH_ENV, config_file_path};
 use crate::infrastructure::{move_library_into, restore_backup};
+use crate::interfaces::gui::single_instance;
 
 pub fn run(command: ConfigCommand) -> ExitCode {
     match command {
@@ -31,10 +32,23 @@ pub fn run(command: ConfigCommand) -> ExitCode {
 fn change_library_location(folder: &Path) -> Result<PathBuf, FicflowError> {
     let mut config = Config::load();
     let current = config.resolved_db_path()?;
-    let target = move_library_into(&current, &std::path::absolute(folder)?)?;
-    config.library_path = Some(target.clone());
-    config.save()?;
-    Ok(target)
+    refuse_while_open(&current)?;
+    move_library_into(&current, &std::path::absolute(folder)?, |target| {
+        config.library_path = Some(target.to_path_buf());
+        config.move_library_to = None;
+        config.save()
+    })
+}
+
+fn refuse_while_open(library: &Path) -> Result<(), FicflowError> {
+    if single_instance::is_running(library) {
+        return Err(FicflowError::Other(
+            "Ficflow is running. Do this from its Settings, or quit it first \
+             (from its tray icon if its window is closed)"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 fn show() -> ExitCode {
@@ -64,6 +78,10 @@ pub fn restore(backup: &Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Err(err) = refuse_while_open(&library) {
+        eprintln!("Error restoring the backup: {}", err);
+        return ExitCode::FAILURE;
+    }
     let warning = format!(
         "WARNING: This replaces your library at {} with {}. \
          Anything not in the backup will be lost!",

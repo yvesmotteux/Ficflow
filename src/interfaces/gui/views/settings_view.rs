@@ -236,6 +236,9 @@ fn draw_general(
     ui.add_space(12.0);
     ui.label(RichText::new("Paths").strong());
     info_row(ui, "Library file", paths.library.display().to_string());
+    if let Some(folder) = &config.shared.move_library_to {
+        info_row(ui, "Moves after a restart to", folder.display().to_string());
+    }
     ui.horizontal(|ui| {
         if ui.button("Change library location").clicked() {
             outcome.request = Some(LibraryRequest::ChangeLocation);
@@ -247,8 +250,8 @@ fn draw_general(
     ui.label(
         RichText::new(
             "Copy this file elsewhere to back up your library. Restore replaces your \
-                current library with a backup .db, copying it here without changing the \
-                location above. Changes take effect after a restart.",
+                current library with a backup .db right away, without changing the \
+                location above. A new location takes effect after a restart.",
         )
         .weak()
         .italics(),

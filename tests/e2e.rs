@@ -27,6 +27,7 @@ mod tests {
     use ficflow::domain::fanfiction::{FanfictionOps, ReadingStatus};
     use ficflow::domain::shelf::{AutoShelfCriteria, Clause, ClauseLogic, ShelfOps};
     use ficflow::infrastructure::SqliteRepository;
+    use ficflow::interfaces::gui::single_instance;
     use rusqlite::Connection;
     use tempfile::TempDir;
 
@@ -669,6 +670,51 @@ mod tests {
         let shelves = shelf_names(&library);
         assert!(shelves.contains("Current"), "{shelves}");
         assert!(!shelves.contains("FromBackup"), "{shelves}");
+        Ok(())
+    }
+
+    #[test]
+    fn restore_is_refused_while_ficflow_is_running() -> Result<(), Box<dyn Error>> {
+        let dir = TempDir::new()?;
+        let (library, backup) = given_library_and_backup(dir.path());
+        let running = single_instance::claim(&library, false);
+
+        let (_, err, status) = run_cli_command(
+            &["restore", backup.to_str().unwrap()],
+            &library,
+            "",
+            Some(("FICFLOW_NON_INTERACTIVE", "1")),
+        );
+
+        assert_ne!(status, 0);
+        assert!(err.contains("Ficflow is running"), "{err}");
+        let shelves = shelf_names(&library);
+        assert!(shelves.contains("Current"), "{shelves}");
+        drop(running);
+        Ok(())
+    }
+
+    #[test]
+    fn config_library_location_is_refused_while_ficflow_is_running() -> Result<(), Box<dyn Error>> {
+        let config_home = TempDir::new()?;
+        let old_dir = TempDir::new()?;
+        let new_dir = TempDir::new()?;
+        let library = old_dir.path().join("my-library.db");
+        write_config_with_library_path(config_home.path(), &library);
+        run_cli(&["shelf", "create", "Stays"], config_home.path(), None);
+        let running = single_instance::claim(&library, false);
+
+        let folder = new_dir.path().to_str().unwrap();
+        let (_, status) = run_cli(
+            &["config", "library-location", folder],
+            config_home.path(),
+            None,
+        );
+
+        assert_ne!(status, 0);
+        assert!(library.exists());
+        assert!(!new_dir.path().join("my-library.db").exists());
+        drop(running);
         Ok(())
     }
 

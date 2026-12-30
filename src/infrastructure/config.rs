@@ -18,6 +18,9 @@ const EPUB_DIR: &str = "epubs";
 pub struct Config {
     #[serde(default)]
     pub library_path: Option<PathBuf>,
+    /// Folder the library moves into the next time Ficflow starts.
+    #[serde(default)]
+    pub move_library_to: Option<PathBuf>,
     #[serde(flatten)]
     pub other: toml::Table,
 }

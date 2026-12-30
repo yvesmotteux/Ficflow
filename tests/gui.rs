@@ -98,6 +98,9 @@ mod subscriptions;
 #[path = "gui/background.rs"]
 mod background;
 
+#[path = "gui/library_file.rs"]
+mod library_file;
+
 #[path = "gui/subscription_shelf.rs"]
 mod subscription_shelf;
 
