@@ -69,7 +69,7 @@ use super::update_check::UpdateCheck;
 use super::view::View;
 use super::views::details_panel::DetailsState;
 use super::views::modals::add_fic_dialog::{self, AddFicState, AddRequest};
-use super::views::modals::shelf_modals::{self, AutoShelfState, CreateState, RenameState};
+use super::views::modals::shelf_modals::{self, RenameState, ShelfFormState};
 use super::views::modals::subscription_modals::{self, NewSubscriptionState};
 use super::views::modals::{bulk_modals, column_picker, inbox_modal, quit_modal, restore_modal};
 use super::views::settings_view;
@@ -140,9 +140,8 @@ pub enum InitError {
 /// Mutually-exclusive set of modal windows: only one can be open at a time.
 pub enum ActiveModal {
     None,
-    CreateShelf(CreateState),
+    ShelfForm(ShelfFormState),
     RenameShelf(RenameState),
-    AutoShelf(AutoShelfState),
     DeleteShelf(u64),
     DeleteFics(Vec<u64>),
     RemoveOrDeleteFics { ids: Vec<u64>, shelf_id: u64 },
@@ -1271,7 +1270,7 @@ impl FicflowApp {
             Outcome::RequestRefresh => return self.refresh_selected(),
             Outcome::OpenEpub => return self.open_path(&self.epubs.path(fic_id)),
             Outcome::CreateAutoShelfFromTag(field, value) => {
-                self.active_modal = ActiveModal::AutoShelf(AutoShelfState::prefilled(field, value));
+                self.active_modal = ActiveModal::ShelfForm(ShelfFormState::prefilled(field, value));
                 return;
             }
             Outcome::Subscribe(target) => return self.subscribe_to(target, None),

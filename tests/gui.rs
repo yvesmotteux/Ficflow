@@ -29,6 +29,9 @@ mod shelves;
 #[path = "gui/auto_shelves.rs"]
 mod auto_shelves;
 
+#[path = "gui/shelf_form.rs"]
+mod shelf_form;
+
 #[path = "gui/bulk.rs"]
 mod bulk;
 

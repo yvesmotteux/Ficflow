@@ -366,6 +366,33 @@ impl GuiHarness {
                 ..Default::default()
             });
         }
+        self.settled_texts()
+    }
+
+    pub fn type_text(&mut self, text: &str) -> Vec<String> {
+        self.step_with_input(egui::RawInput {
+            events: vec![egui::Event::Text(text.to_string())],
+            ..Default::default()
+        });
+        self.settled_texts()
+    }
+
+    pub fn press_key(&mut self, key: egui::Key) -> Vec<String> {
+        self.step_with_key(key);
+        self.settled_texts()
+    }
+
+    pub fn resize(&mut self, width: f32, height: f32) {
+        self.step_with_input(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, height),
+            )),
+            ..Default::default()
+        });
+    }
+
+    fn settled_texts(&mut self) -> Vec<String> {
         self.step_until_settled()
             .into_iter()
             .map(|(shown, _)| shown)

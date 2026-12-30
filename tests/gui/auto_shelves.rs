@@ -261,6 +261,8 @@ mod tests {
             "Catches 4 names in your library: Zootopia, Zootopia (2016), Zootopia (Disney Movies) +1 more",
         );
         assert_shows(&editor, "\u{2715}");
+        assert_shows(&editor, "Still needed: a name");
+        h.type_text("Zoo");
         h.click_text("Create", Primary);
         let shelf = h.app.shelves()[0].clone();
         assert_eq!(h.app.shelf_count(shelf.id), 4);
@@ -291,6 +293,7 @@ mod tests {
         h.click_text("Alternate Universe - Canon Divergence", Secondary);
         let editor = h.click_text("Create auto-shelf from this tag", Primary);
         assert!(!editor.iter().any(|text| text == "contains"));
+        h.type_text("Divergence");
         h.click_text("Create", Primary);
         let shelf_id = h.app.shelves()[0].id;
         assert_eq!(h.app.shelf_count(shelf_id), 1);
@@ -336,7 +339,7 @@ mod tests {
 
         h.click_text("Done", Secondary);
         h.click_text("Edit criteria", Primary);
-        h.click_text("+ Add clause", Primary);
+        h.click_text("+ Add rule", Primary);
         h.click_text("Tag", Primary);
         let editor = h.click_text("Shelf", Primary);
         assert_shows(&editor, "Choose a shelf");

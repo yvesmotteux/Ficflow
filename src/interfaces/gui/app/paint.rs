@@ -118,7 +118,7 @@ impl FicflowApp {
         match outcome {
             sidebar::Outcome::None => {}
             sidebar::Outcome::OpenCreateShelfModal => {
-                self.active_modal = ActiveModal::CreateShelf(CreateState::default());
+                self.active_modal = ActiveModal::ShelfForm(ShelfFormState::default());
             }
             sidebar::Outcome::OpenRenameShelfModal(id) => {
                 if let Some(shelf) = self.cache.shelf(id) {
@@ -126,8 +126,8 @@ impl FicflowApp {
                 }
             }
             sidebar::Outcome::OpenEditAutoShelfModal(id) => {
-                if let Some(state) = self.cache.shelf(id).and_then(AutoShelfState::from_shelf) {
-                    self.active_modal = ActiveModal::AutoShelf(state);
+                if let Some(state) = self.cache.shelf(id).and_then(ShelfFormState::from_shelf) {
+                    self.active_modal = ActiveModal::ShelfForm(state);
                 }
             }
             sidebar::Outcome::OpenDeleteShelfConfirm(id) => {

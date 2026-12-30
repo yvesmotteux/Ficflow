@@ -1,9 +1,11 @@
 //! Minimal autocomplete text field: a plain text edit that, while
 //! typing, shows a filtered list of matching `options` below it.
 //! Clicking a suggestion replaces the field's text. No keyboard
-//! navigation — filter + list + click only.
+//! navigation — filter + list + click only; Enter closes the list and
+//! stays in the field.
 
-use egui::{Popup, PopupCloseBehavior, Response, Ui};
+use egui::text::{CCursor, CCursorRange};
+use egui::{Key, Popup, PopupCloseBehavior, Response, TextEdit, Ui};
 
 pub fn draw(
     ui: &mut Ui,
@@ -11,7 +13,11 @@ pub fn draw(
     text: &mut String,
     options: &[String],
 ) -> Response {
-    let resp = ui.text_edit_singleline(text);
+    let resp = ui.add(
+        TextEdit::singleline(text)
+            .desired_width(f32::INFINITY)
+            .hint_text("Type to see suggestions"),
+    );
     let query = text.trim().to_lowercase();
     let matches: Vec<&String> = if query.is_empty() {
         Vec::new()
@@ -30,9 +36,15 @@ pub fn draw(
     // that click. Gating visibility on `resp.has_focus()` meant the
     // popup vanished before the click could ever reach a suggestion.
     let popup_id = ui.scope_id().with(("autocomplete-popup", &id_salt));
-    if matches.is_empty() {
+    let closed_with_enter = Popup::is_id_open(ui.ctx(), popup_id)
+        && resp.lost_focus()
+        && ui.input(|i| i.key_pressed(Key::Enter));
+    if closed_with_enter {
+        resp.request_focus();
+    }
+    if matches.is_empty() || closed_with_enter {
         Popup::close_id(ui.ctx(), popup_id);
-    } else if resp.gained_focus() || resp.changed() {
+    } else if resp.changed() || (resp.gained_focus() && !options.contains(text)) {
         Popup::open_id(ui.ctx(), popup_id);
     }
 
@@ -46,6 +58,11 @@ pub fn draw(
                 if ui.selectable_label(false, opt.as_str()).clicked() {
                     *text = (*opt).clone();
                     Popup::close_id(ui.ctx(), popup_id);
+                    let mut state = TextEdit::load_state(ui.ctx(), resp.id).unwrap_or_default();
+                    let end = CCursor::new(text.chars().count());
+                    state.cursor.set_char_range(Some(CCursorRange::one(end)));
+                    state.store(ui.ctx(), resp.id);
+                    resp.request_focus();
                 }
             }
         });
