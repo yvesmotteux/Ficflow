@@ -11,6 +11,7 @@ pub struct NewSubscriptionState {
     pub input: String,
     pub kind: SubscriptionKind,
     pub shelf_id: Option<u64>,
+    pub restore_deleted: bool,
 }
 
 impl Default for NewSubscriptionState {
@@ -19,6 +20,7 @@ impl Default for NewSubscriptionState {
             input: String::new(),
             kind: SubscriptionKind::User,
             shelf_id: None,
+            restore_deleted: false,
         }
     }
 }
@@ -27,7 +29,7 @@ pub fn draw_new(
     ctx: &Context,
     state: &mut NewSubscriptionState,
     shelves: &[Shelf],
-) -> ModalOutcome<(SubscriptionTarget, Option<u64>)> {
+) -> ModalOutcome<(SubscriptionTarget, Option<u64>, bool)> {
     show_modal(ctx, "New subscription", |ui| {
         ui.horizontal(|ui| {
             for kind in SubscriptionKind::ALL {
@@ -81,11 +83,23 @@ pub fn draw_new(
             ui.label("Add new fics to");
             shelf_picker(ui, "new-subscription-shelf", shelves, &mut state.shelf_id);
         });
+        ui.checkbox(&mut state.restore_deleted, "Bring back fics I deleted");
+        if state.restore_deleted {
+            ui.label(
+                RichText::new(
+                    "They come back as if newly added, without the notes, rating, \
+                     status, progress or shelves they had.",
+                )
+                .weak()
+                .small(),
+            );
+        }
         ui.add_space(6.0);
         action_row(ui, "Subscribe", target.is_some(), Some(&resp), || {
             (
                 target.expect("Subscribe is only enabled with a valid target"),
                 state.shelf_id,
+                state.restore_deleted,
             )
         })
     })

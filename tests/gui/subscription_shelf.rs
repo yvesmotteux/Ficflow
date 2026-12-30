@@ -880,4 +880,56 @@ mod tests {
         finish_tasks(&mut h);
         assert!(library(&h).is_empty());
     }
+
+    #[test]
+    fn the_dialog_offers_to_bring_back_deleted_fics_for_every_kind_and_starts_unticked() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        let [author, collection, series, search] = every_kind();
+        let kinds = [
+            ("Author", "Robin".to_string(), author),
+            ("Collection", "Yuletide".to_string(), collection),
+            ("Series", SERIES_ID.to_string(), series),
+            (
+                "AO3 search",
+                format!("https://archiveofourown.org{}", search.key()),
+                search,
+            ),
+        ];
+        let unticked = SubscriptionTarget::User {
+            name: "Robin".to_string(),
+            pseud: Some("Alt".to_string()),
+        };
+        serve(&server, &unticked, 1, &[(14, "01 Nov 2026")]);
+        for (id, (_, _, target)) in (10..).zip(&kinds) {
+            serve(&server, target, 1, &[(id, "01 Nov 2026")]);
+        }
+        let mut h = boot(&server, |conn| {
+            for id in 10..15 {
+                add_deleted_fic(conn, id);
+            }
+        });
+        h.app.open_view(View::Subscriptions);
+
+        let mut subscribe = |tick: bool, kind: &str, input: &str| {
+            h.click_text("+ New subscription", Primary);
+            h.click_text(kind, Primary);
+            h.step_with_input(egui::RawInput {
+                events: vec![egui::Event::Text(input.to_string())],
+                ..Default::default()
+            });
+            if tick {
+                h.click_text("Bring back fics I deleted", Primary);
+            }
+            h.click_text("Subscribe", Primary);
+            finish_tasks(&mut h);
+            library(&h)
+        };
+
+        for (count, (kind, input, _)) in (1..).zip(&kinds) {
+            assert_eq!(subscribe(true, kind, input).len(), count, "{kind}");
+        }
+        let brought_back = subscribe(false, "Author", "Robin/Alt");
+        assert_eq!(brought_back, [10, 11, 12, 13]);
+    }
 }

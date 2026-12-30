@@ -29,6 +29,7 @@ enum ModalAction {
     Subscribe {
         target: SubscriptionTarget,
         shelf_id: Option<u64>,
+        restore_deleted: bool,
     },
     Unsubscribe(u64),
     Quit,
@@ -134,7 +135,11 @@ impl FicflowApp {
             ),
             ActiveModal::NewSubscription(state) => on_submit(
                 subscription_modals::draw_new(ctx, state, &self.cache.shelves),
-                |(target, shelf_id)| ModalAction::Subscribe { target, shelf_id },
+                |(target, shelf_id, restore_deleted)| ModalAction::Subscribe {
+                    target,
+                    shelf_id,
+                    restore_deleted,
+                },
             ),
             ActiveModal::DeleteSubscription(id) => {
                 let id = *id;
@@ -185,9 +190,11 @@ impl FicflowApp {
                     self.toasts.error(err.to_string());
                 }
             }
-            ModalAction::Subscribe { target, shelf_id } => {
-                self.subscribe_to(target, shelf_id, false)
-            }
+            ModalAction::Subscribe {
+                target,
+                shelf_id,
+                restore_deleted,
+            } => self.subscribe_to(target, shelf_id, restore_deleted),
             ModalAction::Unsubscribe(id) => self.unsubscribe(id),
             ModalAction::Quit => {
                 self.confirm_quit();
