@@ -166,6 +166,11 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), FicflowError> {
                 WHERE s.kind <> 'series';
         "#,
         ),
+        M::up(
+            r#"
+            ALTER TABLE subscription ADD COLUMN restore_deleted BOOLEAN NOT NULL DEFAULT 0;
+        "#,
+        ),
     ]);
 
     migrations.to_latest(conn)?;

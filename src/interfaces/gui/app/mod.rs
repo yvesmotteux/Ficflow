@@ -665,7 +665,12 @@ impl FicflowApp {
         &self.cache.subscriptions
     }
 
-    pub fn subscribe_to(&mut self, target: SubscriptionTarget, shelf_id: Option<u64>) {
+    pub fn subscribe_to(
+        &mut self,
+        target: SubscriptionTarget,
+        shelf_id: Option<u64>,
+        restore_deleted: bool,
+    ) {
         let title = match &target {
             SubscriptionTarget::Series { id } => self
                 .cache
@@ -675,7 +680,13 @@ impl FicflowApp {
                 .map(|s| s.title.clone()),
             _ => None,
         };
-        match subscribe(&self.repo(), &target, title.as_deref(), shelf_id) {
+        match subscribe(
+            &self.repo(),
+            &target,
+            title.as_deref(),
+            shelf_id,
+            restore_deleted,
+        ) {
             Ok(subscription) => {
                 self.toasts
                     .success(format!("Subscribed to {}", subscription.label()));
@@ -1274,7 +1285,7 @@ impl FicflowApp {
                 self.active_modal = ActiveModal::AutoShelf(AutoShelfState::prefilled(field, value));
                 return;
             }
-            Outcome::Subscribe(target) => return self.subscribe_to(target, None),
+            Outcome::Subscribe(target) => return self.subscribe_to(target, None, false),
         };
         if let Err(err) = result {
             self.toasts.error(format!("Couldn't {}: {}", action, err));

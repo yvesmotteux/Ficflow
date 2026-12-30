@@ -77,7 +77,7 @@ pub fn plan_subscription_check(
             fanfiction_ops,
             subscription_ops,
             series_ops,
-            subscription_id,
+            &subscription,
             id,
             seen,
             limit,
@@ -114,7 +114,8 @@ pub fn plan_subscription_check(
         .copied()
         .filter(|id| since.is_none_or(|watermark| is_newer(watermark, *id, &list)))
         .collect();
-    let (new_ids, in_library) = split_candidates(fanfiction_ops, &candidates)?;
+    let restore = first && subscription.restore_deleted;
+    let (new_ids, in_library) = split_candidates(fanfiction_ops, &candidates, restore)?;
     if limit.is_some_and(|limit| new_ids.len() > limit) {
         if first {
             save(next)?;
@@ -125,6 +126,9 @@ pub fn plan_subscription_check(
     }
     shelve_known_fics(subscription_ops, subscription_id, &in_library);
     save(next)?;
+    if restore {
+        subscription_ops.begin_restore(subscription_id, &new_ids)?;
+    }
     let already = candidates.len() - new_ids.len();
     Ok(ImportPlan::Add { new_ids, already })
 }
@@ -132,13 +136,14 @@ pub fn plan_subscription_check(
 fn split_candidates(
     fanfiction_ops: &dyn FanfictionOps,
     candidates: &[u64],
+    restore_deleted: bool,
 ) -> Result<(Vec<u64>, Vec<u64>), FicflowError> {
     let mut new_ids = Vec::new();
     let mut in_library = Vec::new();
     for id in candidates {
         if is_in_library(fanfiction_ops, *id)? {
             in_library.push(*id);
-        } else if !fanfiction_ops.was_deleted(*id)? {
+        } else if restore_deleted || !fanfiction_ops.was_deleted(*id)? {
             new_ids.push(*id);
         }
     }
@@ -190,34 +195,38 @@ fn plan_series_check(
     fanfiction_ops: &dyn FanfictionOps,
     subscription_ops: &dyn SubscriptionOps,
     series_ops: &dyn SeriesOps,
-    subscription_id: u64,
+    subscription: &Subscription,
     series_id: u64,
     seen: Option<&Watermark>,
     limit: Option<usize>,
 ) -> Result<ImportPlan, FicflowError> {
     let series = sync_series(fetcher, series_ops, series_id)?;
-    subscription_ops.set_subscription_title(subscription_id, &series.title)?;
+    subscription_ops.set_subscription_title(subscription.id, &series.title)?;
     let parts: Vec<u64> = series.works.iter().map(|work| work.work_id).collect();
     let candidates: Vec<u64> = parts
         .iter()
         .copied()
         .filter(|id| seen.is_none_or(|watermark| !watermark.ids.contains(id)))
         .collect();
-    let (new_ids, in_library) = split_candidates(fanfiction_ops, &candidates)?;
+    let restore = seen.is_none() && subscription.restore_deleted;
+    let (new_ids, in_library) = split_candidates(fanfiction_ops, &candidates, restore)?;
     let watermark = Watermark {
         day: today(),
         ids: parts,
     };
     if limit.is_some_and(|limit| new_ids.len() > limit) {
         if seen.is_none() {
-            subscription_ops.set_subscription_watermark(subscription_id, &watermark)?;
+            subscription_ops.set_subscription_watermark(subscription.id, &watermark)?;
         }
         return Ok(ImportPlan::TooMany {
             count: Some(new_ids.len()),
         });
     }
-    shelve_known_fics(subscription_ops, subscription_id, &in_library);
-    subscription_ops.set_subscription_watermark(subscription_id, &watermark)?;
+    shelve_known_fics(subscription_ops, subscription.id, &in_library);
+    subscription_ops.set_subscription_watermark(subscription.id, &watermark)?;
+    if restore {
+        subscription_ops.begin_restore(subscription.id, &new_ids)?;
+    }
     let already = candidates.len() - new_ids.len();
     Ok(ImportPlan::Add { new_ids, already })
 }

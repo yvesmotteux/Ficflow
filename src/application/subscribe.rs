@@ -6,8 +6,9 @@ pub fn subscribe(
     target: &SubscriptionTarget,
     title: Option<&str>,
     shelf_id: Option<u64>,
+    restore_deleted: bool,
 ) -> Result<Subscription, FicflowError> {
-    let mut subscription = subscription_ops.add_subscription(target)?;
+    let mut subscription = subscription_ops.add_subscription(target, restore_deleted)?;
     if let Some(title) = title {
         subscription_ops.set_subscription_title(subscription.id, title)?;
         subscription.title = Some(title.to_string());

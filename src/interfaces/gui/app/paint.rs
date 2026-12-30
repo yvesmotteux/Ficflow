@@ -251,7 +251,7 @@ impl FicflowApp {
             SeriesOutcome::None => {}
             SeriesOutcome::Refresh => self.refresh_series(series.id),
             SeriesOutcome::Add(ids) => self.add_series_parts(ids),
-            SeriesOutcome::Subscribe(target) => self.subscribe_to(target, None),
+            SeriesOutcome::Subscribe(target) => self.subscribe_to(target, None, false),
         }
     }
 

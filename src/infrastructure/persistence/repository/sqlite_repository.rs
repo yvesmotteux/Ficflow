@@ -798,14 +798,20 @@ impl SeriesOps for SqliteRepository<'_> {
 }
 
 impl SubscriptionOps for SqliteRepository<'_> {
-    fn add_subscription(&self, target: &SubscriptionTarget) -> Result<Subscription, FicflowError> {
+    fn add_subscription(
+        &self,
+        target: &SubscriptionTarget,
+        restore_deleted: bool,
+    ) -> Result<Subscription, FicflowError> {
         let created_at = Utc::now();
         let inserted = self.conn.execute(
-            "INSERT OR IGNORE INTO subscription (kind, target, created_at) VALUES (?1, ?2, ?3)",
+            "INSERT OR IGNORE INTO subscription (kind, target, created_at, restore_deleted) \
+             VALUES (?1, ?2, ?3, ?4)",
             params![
                 target.kind().as_str(),
                 target.key(),
-                created_at.to_rfc3339()
+                created_at.to_rfc3339(),
+                restore_deleted
             ],
         )?;
         if inserted == 0 {
@@ -821,6 +827,7 @@ impl SubscriptionOps for SqliteRepository<'_> {
             watermark: None,
             title: None,
             shelf_id: None,
+            restore_deleted,
         })
     }
 
@@ -907,6 +914,23 @@ impl SubscriptionOps for SqliteRepository<'_> {
             "UPDATE subscription SET shelf_id = ?2 WHERE id = ?1",
             params![subscription_id, shelf_id],
         )?;
+        Ok(())
+    }
+
+    fn begin_restore(&self, subscription_id: u64, fic_ids: &[u64]) -> Result<(), FicflowError> {
+        let tx = self.conn.unchecked_transaction()?;
+        for fic_id in fic_ids {
+            tx.execute(
+                "DELETE FROM shelf_removal WHERE fic_id = ?2 \
+                 AND shelf_id = (SELECT shelf_id FROM subscription WHERE id = ?1)",
+                params![subscription_id, fic_id],
+            )?;
+        }
+        tx.execute(
+            "UPDATE subscription SET restore_deleted = 0 WHERE id = ?1",
+            params![subscription_id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 

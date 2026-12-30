@@ -83,7 +83,7 @@ mod tests {
             fixtures::when_fanfiction_deleted_from_db(&conn, *id).unwrap();
         }
         let repo = SqliteRepository::new(&conn);
-        let subscription = repo.add_subscription(&author()).unwrap();
+        let subscription = repo.add_subscription(&author(), false).unwrap();
         repo.mark_subscription_checked(
             subscription.id,
             Utc::now() - chrono::Duration::hours(seed.checked_hours_ago),
@@ -183,7 +183,7 @@ mod tests {
         serve_author(&server);
         let mut h = fresh_harness(&server);
 
-        h.app.subscribe_to(author(), None);
+        h.app.subscribe_to(author(), None, false);
         assert!(h.wait_for_tasks(2000));
 
         assert_eq!(h.app.fics().len(), 42);
@@ -211,10 +211,10 @@ mod tests {
         given_any_work(&server);
         serve_author(&server);
         let mut h = fresh_harness(&server);
-        h.app.subscribe_to(author(), None);
+        h.app.subscribe_to(author(), None, false);
         assert!(h.wait_for_tasks(2000));
 
-        h.app.subscribe_to(author(), None);
+        h.app.subscribe_to(author(), None, false);
         settle(&mut h);
 
         assert_eq!(h.app.subscriptions().len(), 1);
@@ -354,7 +354,7 @@ mod tests {
             pseud: None,
         };
 
-        h.app.subscribe_to(prolific, None);
+        h.app.subscribe_to(prolific, None, false);
         assert!(wait_until(&mut h, 400, |h| subscription_task(h)
             .is_some_and(|t| matches!(
                 t.status,
@@ -395,7 +395,7 @@ mod tests {
         given_any_work(&server);
         serve_author(&server);
         let mut h = fresh_harness(&server);
-        h.app.subscribe_to(author(), None);
+        h.app.subscribe_to(author(), None, false);
         assert!(h.wait_for_tasks(2000));
 
         let id = h.app.subscriptions()[0].id;
@@ -424,7 +424,7 @@ mod tests {
             name: "HP_Yule_Bliss_Parent_Collection".to_string(),
         };
 
-        h.app.subscribe_to(collection.clone(), None);
+        h.app.subscribe_to(collection.clone(), None, false);
         assert!(wait_until(&mut h, 400, |h| subscription_task(h)
             .is_some_and(|t| matches!(
                 t.status,
@@ -484,7 +484,7 @@ mod tests {
         serve_pages(&server, SERIES_PATH, &["series_p1", "series_p2"]);
         let mut h = fresh_harness(&server);
 
-        h.app.subscribe_to(series_target(), None);
+        h.app.subscribe_to(series_target(), None, false);
         assert!(h.wait_for_tasks(2000));
         settle(&mut h);
 
@@ -508,7 +508,7 @@ mod tests {
             .collect();
         let (conn, db_path, td) = fixtures::given_test_database();
         let repo = SqliteRepository::new(&conn);
-        let subscription = repo.add_subscription(&series_target()).unwrap();
+        let subscription = repo.add_subscription(&series_target(), false).unwrap();
         repo.mark_subscription_checked(subscription.id, Utc::now() - chrono::Duration::hours(7))
             .unwrap();
         repo.set_subscription_watermark(
@@ -553,7 +553,7 @@ mod tests {
                 .to_string(),
         };
 
-        h.app.subscribe_to(search.clone(), None);
+        h.app.subscribe_to(search.clone(), None, false);
         assert!(h.wait_for_tasks(2000));
         settle(&mut h);
 
@@ -576,9 +576,12 @@ mod tests {
         let (conn, db_path, td) = fixtures::given_test_database();
         let repo = SqliteRepository::new(&conn);
         let subscription = repo
-            .add_subscription(&SubscriptionTarget::Search {
-                path: path.to_string(),
-            })
+            .add_subscription(
+                &SubscriptionTarget::Search {
+                    path: path.to_string(),
+                },
+                false,
+            )
             .unwrap();
         repo.set_subscription_title(subscription.id, title).unwrap();
         repo.mark_subscription_checked(subscription.id, Utc::now())

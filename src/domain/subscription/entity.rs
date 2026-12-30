@@ -126,6 +126,7 @@ pub struct Subscription {
     pub watermark: Option<Watermark>,
     pub title: Option<String>,
     pub shelf_id: Option<u64>,
+    pub restore_deleted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
