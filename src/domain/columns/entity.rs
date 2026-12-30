@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use strum::{Display, EnumString};
 
 use crate::domain::fanfiction::ReadingStatus;
 
@@ -9,7 +10,26 @@ pub enum LibraryTab {
     Shelf(u64),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+impl LibraryTab {
+    pub fn key(self) -> String {
+        match self {
+            LibraryTab::AllFics => "all".to_string(),
+            LibraryTab::ByStatus(status) => format!("status:{status}"),
+            LibraryTab::Shelf(id) => format!("shelf:{id}"),
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.split_once(':') {
+            None if key == "all" => Some(LibraryTab::AllFics),
+            Some(("status", status)) => status.parse().ok().map(LibraryTab::ByStatus),
+            Some(("shelf", id)) => id.parse().ok().map(LibraryTab::Shelf),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Display, EnumString)]
 pub enum ColumnKey {
     Title,
     Series,
@@ -77,7 +97,7 @@ impl ColumnKey {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Display, EnumString)]
 pub enum SortDirection {
     Ascending,
     Descending,
@@ -96,4 +116,10 @@ impl Default for SortPref {
             direction: SortDirection::Descending,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColumnSetup {
+    pub columns: Vec<ColumnKey>,
+    pub sort: SortPref,
 }

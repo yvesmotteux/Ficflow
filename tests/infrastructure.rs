@@ -7,6 +7,8 @@ mod ao3;
 mod ao3_lists;
 #[path = "infrastructure/ao3_real.rs"]
 mod ao3_real;
+#[path = "infrastructure/columns.rs"]
+mod columns;
 #[path = "infrastructure/db.rs"]
 mod db;
 #[path = "infrastructure/inbox.rs"]
