@@ -100,6 +100,10 @@ fn login_entry(dir: &std::path::Path) -> PathBuf {
     dir.join("autostart/ficflow.desktop")
 }
 
+fn program(dir: &std::path::Path) -> PathBuf {
+    dir.join("program/ficflow")
+}
+
 fn test_login_start(dir: &std::path::Path) -> LoginStart {
     LoginStart::new(login_entry(dir), TEST_PROGRAM.into())
 }
@@ -219,6 +223,7 @@ impl GuiHarness {
             request_gap: Duration::ZERO,
             system_tray: false,
             login_start: Some(test_login_start(temp_dir.path())),
+            program: Some(program(temp_dir.path())),
         };
         let app = FicflowApp::with_config(&ctx, config)
             .expect("FicflowApp::with_config failed in test harness");
@@ -252,6 +257,7 @@ impl GuiHarness {
             request_gap: Duration::ZERO,
             system_tray: false,
             login_start: Some(test_login_start(self._temp_dir.path())),
+            program: Some(program(self._temp_dir.path())),
         };
         self.app = FicflowApp::with_config(&self.ctx, config)
             .expect("FicflowApp::with_config failed on restart");
@@ -259,6 +265,10 @@ impl GuiHarness {
 
     pub fn epub_dir(&self) -> PathBuf {
         epub_dir(self._temp_dir.path())
+    }
+
+    pub fn program(&self) -> PathBuf {
+        program(self._temp_dir.path())
     }
 
     pub fn login_entry(&self) -> PathBuf {

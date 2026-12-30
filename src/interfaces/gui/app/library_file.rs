@@ -56,13 +56,37 @@ impl FicflowApp {
 
     /// The move itself waits for the next start, when nothing has the library open.
     pub fn change_library_location(&mut self, folder: PathBuf) {
-        let staying = library_path_in(&self.current_db_path, &folder)
-            .is_ok_and(|target| target == self.current_db_path);
-        self.config.shared.move_library_to = (!staying).then_some(folder);
+        let target = library_path_in(&self.current_db_path, &folder).ok();
+        let staying = target.as_ref() == Some(&self.current_db_path);
+        self.config.shared.move_library_to = (!staying).then(|| folder.clone());
         self.save_config();
         if !staying {
-            self.toasts
-                .info("Library location updated — restart Ficflow to load it.");
+            self.active_modal = ActiveModal::ConfirmRestart {
+                folder,
+                has_library: target.is_some_and(|target| target.exists()),
+            };
+        }
+    }
+
+    pub(super) fn restart(&mut self, ctx: &egui::Context) {
+        let started = match &self.program {
+            Some(program) => restart::start_next(program),
+            None => Err(std::io::ErrorKind::NotFound.into()),
+        };
+        match started {
+            Ok(()) => {
+                self.confirm_quit();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(err) => {
+                log::error!("couldn't restart Ficflow: {err}");
+                self.toasts
+                    .error(
+                        "Ficflow couldn't restart by itself. Quit it and open it again \
+                         to use the new location.",
+                    )
+                    .duration(None);
+            }
         }
     }
 

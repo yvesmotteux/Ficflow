@@ -9,6 +9,7 @@ pub mod bulk_modals;
 pub mod column_picker;
 pub mod inbox_modal;
 pub mod quit_modal;
+pub mod restart_modal;
 pub mod restore_modal;
 pub mod shelf_modals;
 pub mod subscription_modals;

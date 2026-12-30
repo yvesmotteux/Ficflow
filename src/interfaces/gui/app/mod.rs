@@ -53,7 +53,7 @@ use crate::infrastructure::external::ao3::ao3_client::DEFAULT_MIN_REQUEST_GAP;
 use crate::infrastructure::external::ao3::fetcher::{ao3_urls_from_env, session_site_from_env};
 use crate::infrastructure::external::ao3::session::{KeychainSessionStore, SessionStore};
 use crate::infrastructure::external::github::{LATEST_RELEASE_URL, Release};
-use crate::infrastructure::login_start::LoginStart;
+use crate::infrastructure::login_start::{LoginStart, this_program};
 use crate::infrastructure::persistence::database::connection::open_configured_db;
 use crate::infrastructure::persistence::epub_folder::EpubFolder;
 
@@ -64,6 +64,7 @@ use super::desktop_notifications::{
     DesktopNotification, DesktopNotifier, SystemNotifier, inbox_notification,
 };
 use super::library_cache::LibraryCache;
+use super::restart;
 use super::selection::{RowKey, Selection};
 use super::selection_controller::SelectionController;
 use super::tasks::{FetcherSetup, ImportNotice, ImportSource, TaskExecutor};
@@ -74,7 +75,9 @@ use super::views::details_panel::DetailsState;
 use super::views::modals::add_fic_dialog::{self, AddFicState, AddRequest};
 use super::views::modals::shelf_modals::{self, RenameState, ShelfFormState};
 use super::views::modals::subscription_modals::{self, NewSubscriptionState};
-use super::views::modals::{bulk_modals, column_picker, inbox_modal, quit_modal, restore_modal};
+use super::views::modals::{
+    bulk_modals, column_picker, inbox_modal, quit_modal, restart_modal, restore_modal,
+};
 use super::views::settings_view;
 use super::views::tasks_view;
 use super::views::{
@@ -131,6 +134,7 @@ pub struct FicflowApp {
     tray: Option<super::tray::Tray>,
     login_start: Option<LoginStart>,
     starts_at_login: bool,
+    program: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -152,6 +156,7 @@ pub enum ActiveModal {
     AddFic(AddFicState),
     ConfirmQuit,
     ConfirmRestore(PathBuf),
+    ConfirmRestart { folder: PathBuf, has_library: bool },
     ConfirmClearInbox,
     NewSubscription(NewSubscriptionState),
     DeleteSubscription(u64),
@@ -174,6 +179,7 @@ pub struct FicflowConfig {
     pub request_gap: Duration,
     pub system_tray: bool,
     pub login_start: Option<LoginStart>,
+    pub program: Option<PathBuf>,
 }
 
 impl Default for FicflowConfig {
@@ -196,6 +202,7 @@ impl Default for FicflowConfig {
             } else {
                 None
             },
+            program: this_program(),
         }
     }
 }
@@ -287,6 +294,7 @@ impl FicflowApp {
             tray: None,
             login_start: config.login_start,
             starts_at_login: false,
+            program: config.program,
         };
         app.update_tray();
         app.refresh_login_start();
