@@ -8,7 +8,7 @@ mod tests {
     use httpmock::{Mock, MockServer};
     use rusqlite::Connection;
 
-    use ficflow::domain::fanfiction::FanfictionOps;
+    use ficflow::domain::fanfiction::{FanfictionOps, ReadingStatus, UserRating};
     use ficflow::domain::inbox::MessageContent;
     use ficflow::domain::shelf::{AutoShelfCriteria, Clause, ClauseLogic, ShelfOps};
     use ficflow::domain::subscription::{SubscriptionOps, SubscriptionTarget};
@@ -115,7 +115,8 @@ mod tests {
     }
 
     fn library(h: &GuiHarness) -> Vec<u64> {
-        let mut ids: Vec<u64> = h.app.fics().iter().map(|f| f.id).collect();
+        let fics = SqliteRepository::new(&h.conn).list_fanfictions().unwrap();
+        let mut ids: Vec<u64> = fics.iter().map(|f| f.id).collect();
         ids.sort_unstable();
         ids
     }
@@ -166,7 +167,7 @@ mod tests {
     }
 
     fn follow(h: &mut GuiHarness, target: SubscriptionTarget, shelf_id: Option<u64>) -> u64 {
-        h.app.subscribe_to(target.clone(), shelf_id);
+        h.app.subscribe_to(target.clone(), shelf_id, false);
         finish_tasks(h);
         h.app
             .subscriptions()
@@ -194,6 +195,16 @@ mod tests {
             std::thread::sleep(Duration::from_millis(15));
         }
         panic!("the app never asked before a big import");
+    }
+
+    fn given_failing(server: &MockServer, path: &str) -> usize {
+        let path = format!("^{path}$");
+        server
+            .mock(|when, then| {
+                when.method(GET).path_matches(path);
+                then.status(500);
+            })
+            .id
     }
 
     fn failed_task(h: &GuiHarness) -> u64 {
@@ -295,7 +306,7 @@ mod tests {
         h.app.open_view(View::Shelf(shelf));
         h.app.select_fic(11);
 
-        h.app.subscribe_to(author(), Some(shelf));
+        h.app.subscribe_to(author(), Some(shelf), false);
         finish_tasks(&mut h);
 
         assert_eq!(h.app.shelf_count(shelf), 1);
@@ -416,6 +427,7 @@ mod tests {
             "DROP TABLE subscription_find;
              DROP TABLE shelf_removal;
              ALTER TABLE subscription DROP COLUMN shelf_id;
+             ALTER TABLE subscription DROP COLUMN restore_deleted;
              PRAGMA user_version = 12;",
         )
         .unwrap();
@@ -474,7 +486,7 @@ mod tests {
         let mut shelf = 0;
         let mut h = boot(&server, |conn| shelf = new_shelf(conn, "Followed"));
 
-        h.app.subscribe_to(author(), Some(shelf));
+        h.app.subscribe_to(author(), Some(shelf), false);
         for _ in 0..400 {
             h.step();
             if !h.app.fics().is_empty() {
@@ -544,7 +556,7 @@ mod tests {
             let repo = SqliteRepository::new(conn);
             for (target, name) in [(author(), "Robin"), (collection(), "Yuletide")] {
                 let shelf = new_shelf(conn, name);
-                let subscription = repo.add_subscription(&target).unwrap();
+                let subscription = repo.add_subscription(&target, false).unwrap();
                 repo.set_subscription_shelf(subscription.id, Some(shelf))
                     .unwrap();
                 shelves.push(shelf);
@@ -571,13 +583,13 @@ mod tests {
             shelf = new_shelf(conn, "Followed");
         });
 
-        h.app.subscribe_to(author(), Some(shelf));
+        h.app.subscribe_to(author(), Some(shelf), false);
         let question = wait_for_question(&mut h);
         h.app.only_new_from_now(question.id);
         finish_tasks(&mut h);
         assert!(on_shelf(&h, shelf).is_empty());
 
-        h.app.subscribe_to(collection(), Some(shelf));
+        h.app.subscribe_to(collection(), Some(shelf), false);
         let question = wait_for_question(&mut h);
         assert!(on_shelf(&h, shelf).is_empty());
         h.app.confirm_import(question.id);
@@ -652,5 +664,220 @@ mod tests {
         h.click_text("Favourites", Primary);
         h.click_text("No shelf", Primary);
         assert_eq!(h.app.subscriptions()[0].shelf_id, None);
+    }
+
+    #[test]
+    fn deleted_fics_come_back_once_when_asked_for_and_stay_deleted_afterwards() {
+        for target in every_kind() {
+            let server = MockServer::start();
+            let work = given_any_work(&server);
+            let mut list = serve(
+                &server,
+                &target,
+                3,
+                &[
+                    (12, "03 Nov 2026"),
+                    (11, "02 Nov 2026"),
+                    (10, "01 Nov 2026"),
+                ],
+            );
+            let (mut shelf, mut old_shelf) = (0, 0);
+            let mut h = boot(&server, |conn| {
+                let repo = SqliteRepository::new(conn);
+                shelf = new_shelf(conn, "Followed");
+                old_shelf = new_shelf(conn, "Before");
+                for id in [10, 11, 22] {
+                    add_fic(conn, id);
+                    repo.add_fic_to_shelf(id, shelf).unwrap();
+                    repo.add_fic_to_shelf(id, old_shelf).unwrap();
+                    repo.remove_fic_from_shelf(id, shelf).unwrap();
+                }
+                for id in [10, 22] {
+                    fixtures::when_fanfiction_deleted_from_db(conn, id).unwrap();
+                }
+            });
+
+            h.app.subscribe_to(target.clone(), Some(shelf), true);
+            finish_tasks(&mut h);
+
+            assert_eq!(library(&h), [10, 11, 12], "{target:?}");
+            assert_eq!(on_shelf(&h, shelf), [10, 12], "{target:?}");
+            assert_eq!(on_shelf(&h, old_shelf), [11]);
+            assert!(announced(&h).is_empty());
+            work.assert_calls(2);
+
+            for id in [10, 12] {
+                fixtures::when_fanfiction_deleted_from_db(&h.conn, id).unwrap();
+            }
+            list.delete();
+            serve(
+                &server,
+                &target,
+                5,
+                &[
+                    (20, "12 Nov 2026"),
+                    (22, "11 Nov 2026"),
+                    (12, "10 Nov 2026"),
+                    (11, "09 Nov 2026"),
+                    (10, "08 Nov 2026"),
+                ],
+            );
+            h.restart(vec![server.base_url()]);
+            check_all(&mut h);
+
+            assert_eq!(library(&h), [11, 20], "{target:?}");
+            assert_eq!(announced(&h), [20]);
+        }
+    }
+
+    #[test]
+    fn a_restored_fic_starts_over_like_one_added_again_by_hand() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        serve(&server, &author(), 1, &[(10, "01 Nov 2026")]);
+        let mut h = boot(&server, |conn| {
+            for id in [10, 11] {
+                let mut fic = fixtures::given_sample_fanfiction(id, "Read and rated");
+                fic.personal_note = Some("Loved it".to_string());
+                fic.user_rating = Some(UserRating::Five);
+                fic.reading_status = ReadingStatus::Read;
+                fic.read_count = 3;
+                fic.last_chapter_read = Some(1);
+                fixtures::when_fanfiction_added_to_db(conn, &fic).unwrap();
+                fixtures::when_fanfiction_deleted_from_db(conn, id).unwrap();
+            }
+        });
+
+        h.app.submit_add_fic("11");
+        finish_tasks(&mut h);
+        h.app.subscribe_to(author(), None, true);
+        finish_tasks(&mut h);
+
+        let yours = |id: u64| {
+            let fic = SqliteRepository::new(&h.conn)
+                .get_fanfiction_by_id(id)
+                .unwrap();
+            (
+                fic.personal_note,
+                fic.user_rating,
+                fic.reading_status,
+                fic.read_count,
+                fic.last_chapter_read,
+            )
+        };
+        assert_eq!(yours(10), yours(11));
+        assert_eq!(yours(10), (None, None, ReadingStatus::PlanToRead, 0, None));
+    }
+
+    #[test]
+    fn deleted_fics_count_in_the_question_and_only_import_all_brings_them_back() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        let series = SubscriptionTarget::Series { id: SERIES_ID };
+        let parts: Vec<(u64, &str)> = (1000..1101).map(|id| (id, "01 Nov 2026")).collect();
+        serve(&server, &series, 101, &parts);
+        let works = [(12, "02 Nov 2026"), (10, "01 Nov 2026")];
+        let mut list = serve(&server, &author(), 150, &works);
+        let mut other = serve(&server, &collection(), 150, &works);
+        let mut h = boot(&server, |conn| {
+            for (id, _) in &parts {
+                add_deleted_fic(conn, *id);
+            }
+            add_deleted_fic(conn, 10);
+        });
+
+        h.app.subscribe_to(series, None, true);
+        let question = wait_for_question(&mut h);
+        let TaskStatus::NeedsConfirmation(message) = &question.status else {
+            unreachable!()
+        };
+        assert!(message.contains("has 101 fics"), "{message}");
+        h.app.only_new_from_now(question.id);
+        check_all(&mut h);
+        assert!(library(&h).is_empty());
+
+        h.app.subscribe_to(author(), None, true);
+        let question = wait_for_question(&mut h);
+        h.app.only_new_from_now(question.id);
+        list.delete();
+        serve(
+            &server,
+            &author(),
+            150,
+            &[(10, "20 Nov 2026"), (12, "02 Nov 2026")],
+        );
+        h.restart(vec![server.base_url()]);
+        check_all(&mut h);
+        assert!(library(&h).is_empty());
+
+        h.app.subscribe_to(collection(), None, true);
+        let question = wait_for_question(&mut h);
+        other.delete();
+        let broken = given_failing(&server, "/collections/Yuletide/works");
+        h.app.confirm_import(question.id);
+        finish_tasks(&mut h);
+        assert_eq!(h.app.failed_task_count(), 1);
+        Mock::new(broken, &server).delete();
+        serve(&server, &collection(), 150, &works);
+        h.app.retry_task(failed_task(&h));
+        let question = wait_for_question(&mut h);
+        assert!(library(&h).is_empty());
+        h.app.confirm_import(question.id);
+        finish_tasks(&mut h);
+        assert_eq!(library(&h), [10, 12]);
+    }
+
+    #[test]
+    fn deleted_fics_still_come_back_after_failures_and_a_restart() {
+        let server = MockServer::start();
+        let list = given_failing(&server, "/users/Robin/works");
+        let mut shelf = 0;
+        let mut h = boot(&server, |conn| {
+            let repo = SqliteRepository::new(conn);
+            shelf = new_shelf(conn, "Followed");
+            add_fic(conn, 10);
+            repo.add_fic_to_shelf(10, shelf).unwrap();
+            repo.remove_fic_from_shelf(10, shelf).unwrap();
+            repo.delete_fanfiction(10).unwrap();
+        });
+        h.app.subscribe_to(author(), Some(shelf), true);
+        finish_tasks(&mut h);
+        assert_eq!(h.app.failed_task_count(), 1);
+
+        Mock::new(list, &server).delete();
+        serve(&server, &author(), 1, &[(10, "01 Nov 2026")]);
+        let work = given_failing(&server, r"/works/\d+");
+        h.restart(vec![server.base_url()]);
+        check_all(&mut h);
+        assert_eq!(h.app.failed_task_count(), 1);
+        assert!(library(&h).is_empty());
+
+        Mock::new(work, &server).delete();
+        given_any_work(&server);
+        h.app.retry_task(failed_task(&h));
+        finish_tasks(&mut h);
+        assert_eq!(library(&h), [10]);
+        assert_eq!(on_shelf(&h, shelf), [10]);
+    }
+
+    #[test]
+    fn retrying_an_old_failed_import_does_not_bring_back_what_you_deleted_since() {
+        let server = MockServer::start();
+        given_any_work(&server);
+        let list = given_failing(&server, "/users/Robin/works");
+        let mut h = boot(&server, |conn| add_deleted_fic(conn, 10));
+        h.app.subscribe_to(author(), None, true);
+        finish_tasks(&mut h);
+        let old = failed_task(&h);
+
+        Mock::new(list, &server).delete();
+        serve(&server, &author(), 1, &[(10, "01 Nov 2026")]);
+        check_all(&mut h);
+        assert_eq!(library(&h), [10]);
+
+        fixtures::when_fanfiction_deleted_from_db(&h.conn, 10).unwrap();
+        h.app.retry_task(old);
+        finish_tasks(&mut h);
+        assert!(library(&h).is_empty());
     }
 }

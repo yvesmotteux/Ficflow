@@ -145,6 +145,7 @@ pub fn row_to_subscription(row: &Row) -> Result<Subscription, rusqlite::Error> {
         watermark,
         title: row.get("title")?,
         shelf_id: row.get("shelf_id")?,
+        restore_deleted: row.get("restore_deleted")?,
     })
 }
 

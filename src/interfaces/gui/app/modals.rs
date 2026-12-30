@@ -185,7 +185,9 @@ impl FicflowApp {
                     self.toasts.error(err.to_string());
                 }
             }
-            ModalAction::Subscribe { target, shelf_id } => self.subscribe_to(target, shelf_id),
+            ModalAction::Subscribe { target, shelf_id } => {
+                self.subscribe_to(target, shelf_id, false)
+            }
             ModalAction::Unsubscribe(id) => self.unsubscribe(id),
             ModalAction::Quit => {
                 self.confirm_quit();

@@ -262,7 +262,7 @@ mod tests {
         repo.save_series(&series).unwrap();
         if subscribe {
             let subscription = repo
-                .add_subscription(&SubscriptionTarget::Series { id: SERIES_ID })
+                .add_subscription(&SubscriptionTarget::Series { id: SERIES_ID }, false)
                 .unwrap();
             repo.mark_subscription_checked(subscription.id, Utc::now())
                 .unwrap();
