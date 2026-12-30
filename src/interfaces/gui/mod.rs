@@ -8,6 +8,7 @@ mod config;
 pub mod desktop_notifications;
 mod format;
 mod library_cache;
+pub mod restart;
 mod selection;
 mod selection_controller;
 pub mod single_instance;

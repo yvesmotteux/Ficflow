@@ -11,6 +11,7 @@ use ficflow::infrastructure::login_start::BACKGROUND_FLAG;
 use ficflow::infrastructure::persistence::epub_folder::EpubFolder;
 use ficflow::infrastructure::{Ao3Fetcher, SqliteRepository, open_configured_db};
 use ficflow::interfaces::cli::{self, command::CliCommand};
+use ficflow::interfaces::gui::restart::{self, RESTARTED_FLAG};
 
 fn main() -> ExitCode {
     env_logger::Builder::from_env(
@@ -23,8 +24,11 @@ fn main() -> ExitCode {
         // inside `FicflowApp::with_config(_, FicflowConfig::default())`,
         // so we don't pre-construct anything here.
         ficflow::interfaces::gui::run_gui(false)
-    } else if started_at_login() {
+    } else if invoked_with(BACKGROUND_FLAG) {
         ficflow::interfaces::gui::run_gui(true)
+    } else if invoked_with(RESTARTED_FLAG) {
+        restart::wait_for_previous();
+        ficflow::interfaces::gui::run_gui(false)
     } else {
         match cli::command::parse_cli_commands() {
             CliCommand::Config(command) => cli::config::run(command),
@@ -56,7 +60,7 @@ fn bare_invocation() -> bool {
     std::env::args().len() <= 1
 }
 
-fn started_at_login() -> bool {
+fn invoked_with(flag: &str) -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    args == [BACKGROUND_FLAG]
+    args == [flag]
 }

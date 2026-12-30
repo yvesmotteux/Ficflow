@@ -14,8 +14,10 @@
 
 use std::env;
 use std::error::Error;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 #[path = "common/mod.rs"]
 mod common;
@@ -27,7 +29,8 @@ mod tests {
     use ficflow::domain::fanfiction::{FanfictionOps, ReadingStatus};
     use ficflow::domain::shelf::{AutoShelfCriteria, Clause, ClauseLogic, ShelfOps};
     use ficflow::infrastructure::SqliteRepository;
-    use ficflow::interfaces::gui::single_instance;
+    use ficflow::interfaces::gui::restart::{READY, RESTARTED_FLAG};
+    use ficflow::interfaces::gui::{AppConfig, single_instance};
     use rusqlite::Connection;
     use tempfile::TempDir;
 
@@ -715,6 +718,60 @@ mod tests {
         assert!(library.exists());
         assert!(!new_dir.path().join("my-library.db").exists());
         drop(running);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_restarted_ficflow_moves_the_library_once_the_previous_one_is_gone()
+    -> Result<(), Box<dyn Error>> {
+        let home = TempDir::new()?;
+        let library = home.path().join("old/library.db");
+        std::fs::create_dir_all(library.parent().unwrap())?;
+        run_cli_command(&["shelf", "create", "Moved"], &library, "", None);
+        let folder = home.path().join("new");
+        let mut config = AppConfig::default();
+        config.shared.library_path = Some(library.clone());
+        config.shared.move_library_to = Some(folder.clone());
+        std::fs::create_dir_all(home.path().join("ficflow"))?;
+        std::fs::write(
+            home.path().join("ficflow/config.toml"),
+            toml::to_string(&config)?,
+        )?;
+        let previous = single_instance::claim(&library, false);
+
+        let mut next = Command::new(env!("CARGO_BIN_EXE_ficflow"))
+            .arg(RESTARTED_FLAG)
+            .env_remove("FICFLOW_DB_PATH")
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .env("XDG_DATA_HOME", home.path())
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+            .env("AO3_BASE_URL", "http://127.0.0.1:1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut answer = String::new();
+        BufReader::new(next.stdout.take().unwrap()).read_line(&mut answer)?;
+        assert_eq!(answer.trim(), READY);
+
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(library.exists());
+        drop(next.stdin.take());
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(library.exists());
+        drop(previous);
+
+        let output = next.wait_with_output()?;
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(log.contains("GUI failed to start"), "{log}");
+        assert!(!library.exists());
+        let shelves = shelf_names(&folder.join("library.db"));
+        assert!(shelves.contains("Moved"), "{shelves}");
         Ok(())
     }
 
