@@ -14,7 +14,9 @@ use chrono::{Duration as ChronoDuration, Utc};
 use egui_notify::Toasts;
 use rusqlite::Connection;
 
-use super::config::{self, AppConfig, ColumnKey, SortDirection, SortPref, ThemeChoice};
+use super::config::{
+    self, AppConfig, ColumnKey, ColumnSetup, LibraryTab, SortDirection, SortPref, ThemeChoice,
+};
 use crate::application::background_refresh::RefreshSchedule;
 use crate::application::check_subscription::mark_subscription_checked;
 use crate::application::{
@@ -23,6 +25,7 @@ use crate::application::{
     create_shelf::create_shelf,
     delete_fic,
     delete_inbox_message::delete_inbox_message,
+    delete_own_columns::delete_own_columns,
     delete_shelf,
     delete_subscription::delete_subscription,
     mark_inbox_read::{mark_all_read, mark_message_read},
@@ -30,6 +33,7 @@ use crate::application::{
     pin_shelf::pin_shelf,
     remove_from_shelf,
     rename_shelf::rename_shelf,
+    save_own_columns::save_own_columns,
     set_series_hidden::set_series_hidden,
     set_subscription_shelf::set_subscription_shelf,
     subscribe::subscribe,
@@ -96,7 +100,6 @@ pub struct FicflowApp {
     /// Gate so the persisted maximized / fullscreen state is applied
     /// once at first frame and not re-fired every paint.
     initial_window_state_applied: bool,
-    sort: SortPref,
     search_query: String,
     show_column_picker: bool,
     selection: SelectionController,
@@ -222,7 +225,6 @@ impl FicflowApp {
         let connection = open_configured_db(&db_path).map_err(InitError::Database)?;
         let cache = LibraryCache::load(&connection);
         let chrome = FrameChrome::new().map_err(InitError::Chrome)?;
-        let sort = app_config.default_sort;
         let current_view = app_config
             .last_view
             .and_then(|tab| View::from_tab(tab, &cache.shelves))
@@ -253,7 +255,6 @@ impl FicflowApp {
             chrome,
             config: app_config,
             initial_window_state_applied: false,
-            sort,
             search_query: String::new(),
             show_column_picker: false,
             selection: SelectionController::new(),
@@ -509,11 +510,71 @@ impl FicflowApp {
     }
 
     pub fn sort(&self) -> SortPref {
-        self.sort
+        self.column_setup().sort
     }
 
     pub fn set_sort(&mut self, column: ColumnKey, direction: SortDirection) {
-        self.sort = SortPref { column, direction };
+        self.change_columns(|setup| setup.sort = SortPref { column, direction });
+    }
+
+    pub fn column_setup(&self) -> ColumnSetup {
+        self.current_view
+            .tab()
+            .map_or_else(|| self.config.shared_columns(), |tab| self.columns_of(tab))
+    }
+
+    fn columns_of(&self, tab: LibraryTab) -> ColumnSetup {
+        self.cache
+            .own_columns
+            .get(&tab)
+            .cloned()
+            .unwrap_or_else(|| self.config.shared_columns())
+    }
+
+    pub fn has_own_columns(&self) -> bool {
+        self.own_columns_tab().is_some()
+    }
+
+    fn own_columns_tab(&self) -> Option<LibraryTab> {
+        self.current_view
+            .tab()
+            .filter(|tab| self.cache.own_columns.contains_key(tab))
+    }
+
+    pub fn change_columns(&mut self, change: impl FnOnce(&mut ColumnSetup)) {
+        let mut setup = self.column_setup();
+        change(&mut setup);
+        if let Some(tab) = self.own_columns_tab() {
+            self.store_own_columns(|repo| save_own_columns(repo, tab, &setup));
+        } else {
+            self.config.set_shared_columns(setup);
+            self.save_config();
+        }
+    }
+
+    pub fn set_own_columns(&mut self, own: bool) {
+        let Some(tab) = self.current_view.tab() else {
+            return;
+        };
+        if own {
+            let setup = self.columns_of(tab);
+            self.store_own_columns(|repo| save_own_columns(repo, tab, &setup));
+        } else {
+            self.store_own_columns(|repo| delete_own_columns(repo, tab));
+        }
+    }
+
+    fn store_own_columns(
+        &mut self,
+        op: impl FnOnce(&SqliteRepository<'_>) -> Result<(), FicflowError>,
+    ) -> bool {
+        let result = op(&self.repo());
+        if let Err(err) = &result {
+            self.toasts
+                .error(format!("Couldn't save the columns: {err}"));
+        }
+        self.cache.reload_own_columns(&self.connection);
+        result.is_ok()
     }
 
     pub fn theme_choice(&self) -> ThemeChoice {
@@ -533,7 +594,7 @@ impl FicflowApp {
             &self.current_view,
             &self.cache.shelf_members,
             &self.search_query,
-            self.sort,
+            self.sort(),
             self.config.group_series,
         )
     }
@@ -571,7 +632,7 @@ impl FicflowApp {
             series: &self.cache.series,
             view: &self.current_view,
             query: &self.search_query,
-            sort: self.sort,
+            sort: self.sort(),
             collapsed: &self.config.collapsed_series,
             group_series: self.config.group_series,
             shelf_members: &self.cache.shelf_members,
@@ -1085,6 +1146,7 @@ impl FicflowApp {
             |()| "Shelf deleted".to_string(),
         )?;
         self.cache.reload_subscriptions(&self.connection);
+        self.cache.reload_own_columns(&self.connection);
         if self.current_view == View::Shelf(shelf_id) {
             self.open_view(View::AllFics);
         } else {

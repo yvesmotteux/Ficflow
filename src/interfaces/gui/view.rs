@@ -20,23 +20,27 @@ pub enum View {
 }
 
 impl View {
-    /// Header title for the current view. For shelf views we look up the
+    /// Name of the current view. For shelf views we look up the
     /// name from the loaded shelf list; if the shelf disappeared (deleted
     /// behind our back), fall back to a generic label.
-    pub fn header_title(&self, shelves: &[Shelf]) -> String {
+    pub fn name(&self, shelves: &[Shelf]) -> String {
         match self {
-            View::AllFics => "ALL FICTIONS".to_string(),
-            View::ByStatus(status) => format_status(status).to_uppercase(),
+            View::AllFics => "All Fictions".to_string(),
+            View::ByStatus(status) => format_status(status).to_string(),
             View::Shelf(id) => shelves
                 .iter()
                 .find(|s| s.id == *id)
-                .map(|s| s.name.to_uppercase())
-                .unwrap_or_else(|| "SHELF".to_string()),
-            View::Inbox => "INBOX".to_string(),
-            View::Subscriptions => "SUBSCRIPTIONS".to_string(),
-            View::Tasks => "TASKS".to_string(),
-            View::Settings => "SETTINGS".to_string(),
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "Shelf".to_string()),
+            View::Inbox => "Inbox".to_string(),
+            View::Subscriptions => "Subscriptions".to_string(),
+            View::Tasks => "Tasks".to_string(),
+            View::Settings => "Settings".to_string(),
         }
+    }
+
+    pub fn header_title(&self, shelves: &[Shelf]) -> String {
+        self.name(shelves).to_uppercase()
     }
 
     /// Whether a given fic should appear in the table when this view is active.

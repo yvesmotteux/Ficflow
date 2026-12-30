@@ -8,10 +8,11 @@ use rusqlite::Connection;
 
 use crate::application::{
     count_fics_per_shelf::count_fics_per_shelf, list_fic_ids_per_shelf::list_fic_ids_per_shelf,
-    list_fics::list_fics, list_inbox::list_inbox, list_series::list_series,
-    list_shelf_fics::list_shelf_fics, list_shelves::list_shelves,
+    list_fics::list_fics, list_inbox::list_inbox, list_own_columns::list_own_columns,
+    list_series::list_series, list_shelf_fics::list_shelf_fics, list_shelves::list_shelves,
     list_shelves_for_fic::list_shelves_for_fic, list_subscriptions::list_subscriptions,
 };
+use crate::domain::columns::{ColumnSetup, LibraryTab};
 use crate::domain::fanfiction::Fanfiction;
 use crate::domain::inbox::InboxMessage;
 use crate::domain::series::Series;
@@ -36,6 +37,7 @@ pub struct LibraryCache {
     pub shelf_counts: HashMap<u64, usize>,
     pub inbox: Vec<InboxMessage>,
     pub subscriptions: Vec<Subscription>,
+    pub own_columns: HashMap<LibraryTab, ColumnSetup>,
     /// Live-computed membership for every auto-shelf, keyed by shelf id.
     /// Never backed by `fic_shelf` rows — recomputed from `fics`/`shelves`
     /// on every mutation, same as `shelf_counts`.
@@ -66,6 +68,7 @@ impl LibraryCache {
             shelf_counts,
             inbox: load_inbox_inner(connection),
             subscriptions: load_subscriptions_inner(connection),
+            own_columns: load_own_columns_inner(connection),
             auto_shelf_members,
             filed_fic_ids,
             generation: next_generation(),
@@ -117,6 +120,10 @@ impl LibraryCache {
 
     pub fn reload_subscriptions(&mut self, connection: &Connection) {
         self.subscriptions = load_subscriptions_inner(connection);
+    }
+
+    pub fn reload_own_columns(&mut self, connection: &Connection) {
+        self.own_columns = load_own_columns_inner(connection);
     }
 
     pub fn unread_inbox_count(&self) -> usize {
@@ -298,6 +305,17 @@ fn load_subscriptions_inner(connection: &Connection) -> Vec<Subscription> {
         Err(err) => {
             log::error!("Failed to load subscriptions: {}", err);
             Vec::new()
+        }
+    }
+}
+
+fn load_own_columns_inner(connection: &Connection) -> HashMap<LibraryTab, ColumnSetup> {
+    let repo = SqliteRepository::new(connection);
+    match list_own_columns(&repo) {
+        Ok(setups) => setups,
+        Err(err) => {
+            log::error!("Failed to load the columns of tabs and shelves: {}", err);
+            HashMap::new()
         }
     }
 }

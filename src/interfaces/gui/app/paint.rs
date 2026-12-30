@@ -304,6 +304,11 @@ impl FicflowApp {
         let mut subscriptions_outcome = subscriptions_view::Outcome::None;
         let prev_selection = self.selection.current().clone();
         let view_title = self.current_view.header_title(&self.cache.shelves);
+        let mut setup = self.column_setup();
+        let columns_owner = match self.own_columns_tab() {
+            Some(tab) => column_picker::this_place(tab),
+            None => "shared columns",
+        };
         egui::CentralPanel::default().show(host, |ui| {
             self.draw_central_header(ui, &view_title);
             ui.add_space(6.0);
@@ -317,9 +322,10 @@ impl FicflowApp {
                             collapsed: &self.config.collapsed_series,
                             group_series: self.config.group_series,
                             generation: self.cache.generation,
-                            sort: &mut self.sort,
+                            sort: &mut setup.sort,
                             search_query: &self.search_query,
-                            visible_columns: &self.config.visible_columns,
+                            visible_columns: &setup.columns,
+                            columns_owner,
                             selection: &mut self.selection,
                             view: &self.current_view,
                             shelf_members: &self.cache.shelf_members,
@@ -456,16 +462,16 @@ impl FicflowApp {
             self.clear_selection();
         }
         if table_outcome.sort_changed {
-            self.config.default_sort = self.sort;
-            self.save_config();
+            self.change_columns(|columns| columns.sort = setup.sort);
         }
         if let Some((col, target, after)) = table_outcome.column_reorder {
-            self.config.reorder_visible_column(col, target, after);
-            self.save_config();
+            self.change_columns(|columns| columns.move_column(col, target, after));
         }
         if let Some(col) = table_outcome.column_removed {
-            self.config.visible_columns.retain(|c| *c != col);
-            self.save_config();
+            self.change_columns(|columns| columns.set_visible(col, false));
+        }
+        if table_outcome.manage_columns {
+            self.show_column_picker = true;
         }
         if let Some((series_id, collapsed)) = table_outcome.collapse {
             self.set_series_collapsed(series_id, collapsed);
@@ -582,21 +588,32 @@ impl FicflowApp {
                 &self.current_view,
                 &self.cache.shelf_members,
                 &self.search_query,
-                self.sort,
+                self.sort(),
             );
             let suffix = if visible == 1 { "fic" } else { "fics" };
             ui.label(egui::RichText::new(format!("{} {}", visible, suffix)).weak());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let cols_label = if compact {
-                    "\u{2261}"
-                } else {
-                    "Manage Columns"
-                };
-                if ui
-                    .button(cols_label)
-                    .on_hover_text("Manage Columns")
-                    .clicked()
-                {
+                let own_columns = self.own_columns_tab();
+                let cols_label = format!(
+                    "{}{}",
+                    if compact {
+                        "\u{2261}"
+                    } else {
+                        "Manage Columns"
+                    },
+                    if own_columns.is_some() {
+                        " \u{2022}"
+                    } else {
+                        ""
+                    },
+                );
+                let cols_hint = own_columns.map_or("Manage Columns".to_string(), |tab| {
+                    format!(
+                        "Manage Columns ({} has its own)",
+                        column_picker::this_place(tab)
+                    )
+                });
+                if ui.button(cols_label).on_hover_text(cols_hint).clicked() {
                     self.show_column_picker = !self.show_column_picker;
                 }
                 let add_label = if compact { "+" } else { "+ Add Fic(s)" };

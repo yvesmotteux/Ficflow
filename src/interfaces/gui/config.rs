@@ -3,7 +3,7 @@ use std::io;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-pub use crate::domain::columns::{ColumnKey, LibraryTab, SortDirection, SortPref};
+pub use crate::domain::columns::{ColumnKey, ColumnSetup, LibraryTab, SortDirection, SortPref};
 use crate::infrastructure::config::{self as shared_config, Config};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -156,24 +156,16 @@ impl AppConfig {
         shared_config::load_file()
     }
 
-    pub fn reorder_visible_column(&mut self, col: ColumnKey, target: ColumnKey, place_after: bool) {
-        if col == target {
-            return;
+    pub fn shared_columns(&self) -> ColumnSetup {
+        ColumnSetup {
+            columns: self.visible_columns.clone(),
+            sort: self.default_sort,
         }
-        let Some(from) = self.visible_columns.iter().position(|c| *c == col) else {
-            return;
-        };
-        if !self.visible_columns.contains(&target) {
-            return;
-        }
-        self.visible_columns.remove(from);
-        let to = self
-            .visible_columns
-            .iter()
-            .position(|c| *c == target)
-            .expect("target still present after removing col");
-        self.visible_columns
-            .insert(to + usize::from(place_after), col);
+    }
+
+    pub fn set_shared_columns(&mut self, setup: ColumnSetup) {
+        self.visible_columns = setup.columns;
+        self.default_sort = setup.sort;
     }
 
     pub fn save(&self) -> io::Result<()> {

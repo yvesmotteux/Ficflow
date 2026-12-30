@@ -123,3 +123,29 @@ pub struct ColumnSetup {
     pub columns: Vec<ColumnKey>,
     pub sort: SortPref,
 }
+
+impl ColumnSetup {
+    pub fn set_visible(&mut self, column: ColumnKey, visible: bool) {
+        self.columns.retain(|c| *c != column);
+        if visible {
+            self.columns.push(column);
+        }
+    }
+
+    pub fn move_column(&mut self, column: ColumnKey, target: ColumnKey, place_after: bool) {
+        if column == target || !self.columns.contains(&column) {
+            return;
+        }
+        let without: Vec<ColumnKey> = self
+            .columns
+            .iter()
+            .copied()
+            .filter(|c| *c != column)
+            .collect();
+        let Some(to) = without.iter().position(|c| *c == target) else {
+            return;
+        };
+        self.columns = without;
+        self.columns.insert(to + usize::from(place_after), column);
+    }
+}

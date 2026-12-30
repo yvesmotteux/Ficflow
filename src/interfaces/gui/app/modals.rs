@@ -2,6 +2,7 @@ use super::*;
 use crate::interfaces::gui::auto_shelf::build_shelf_options;
 use crate::interfaces::gui::views::modals::ModalOutcome;
 use crate::interfaces::gui::views::modals::bulk_modals::RemoveOrDelete;
+use crate::interfaces::gui::views::modals::column_picker::PickerState;
 use crate::interfaces::gui::views::modals::shelf_modals::ShelfFormSubmit;
 
 // Outcomes are extracted into a `ModalAction` before dispatch so the
@@ -43,11 +44,7 @@ fn on_submit<T>(outcome: ModalOutcome<T>, action: impl FnOnce(T) -> ModalAction)
 
 impl FicflowApp {
     pub(super) fn paint_modals(&mut self, ctx: &egui::Context) {
-        let columns_changed = column_picker::show(
-            ctx,
-            &mut self.show_column_picker,
-            &mut self.config.visible_columns,
-        );
+        self.paint_column_picker(ctx);
         let action = match &mut self.active_modal {
             ActiveModal::None => ModalAction::None,
             ActiveModal::RenameShelf(state) => {
@@ -191,8 +188,30 @@ impl FicflowApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
-        if columns_changed {
-            self.save_config();
+    }
+
+    fn paint_column_picker(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.current_view.tab() else {
+            return;
+        };
+        let own = self.has_own_columns();
+        let setup = self.column_setup();
+        let outcome = column_picker::show(
+            ctx,
+            &mut self.show_column_picker,
+            PickerState {
+                tab,
+                tab_name: &self.current_view.name(&self.cache.shelves),
+                own,
+                visible_columns: &setup.columns,
+            },
+        );
+        match outcome {
+            column_picker::Outcome::None => {}
+            column_picker::Outcome::SetOwn(own) => self.set_own_columns(own),
+            column_picker::Outcome::SetVisible(column, visible) => {
+                self.change_columns(|setup| setup.set_visible(column, visible));
+            }
         }
     }
 }
