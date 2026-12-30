@@ -34,9 +34,17 @@ pub fn show_modal<T>(
     title: &str,
     body: impl FnOnce(&mut Ui) -> ModalOutcome<T>,
 ) -> ModalOutcome<T> {
+    show_modal_in(ctx, modal_window(ctx, title), body)
+}
+
+pub fn show_modal_in<T>(
+    ctx: &Context,
+    window: Window<'static>,
+    body: impl FnOnce(&mut Ui) -> ModalOutcome<T>,
+) -> ModalOutcome<T> {
     let mut still_open = true;
     let mut outcome = ModalOutcome::None;
-    modal_window(ctx, title)
+    window
         .open(&mut still_open)
         .show(ctx, |ui| outcome = body(ui));
     if still_open {

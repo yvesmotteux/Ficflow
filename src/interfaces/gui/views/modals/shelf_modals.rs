@@ -1,6 +1,8 @@
-use egui::{ComboBox, Context};
+use egui::{
+    Align, Align2, ComboBox, Context, Id, Key, Order, Popup, Response, RichText, ScrollArea,
+};
 
-use super::{ModalOutcome, action_row, show_modal};
+use super::{ModalOutcome, action_row, modal_window, show_modal, show_modal_in};
 
 use crate::domain::fanfiction::ReadingStatus;
 use crate::domain::shelf::{AutoShelfCriteria, Clause, ClauseLogic, Shelf, ShelfKind};
@@ -87,6 +89,10 @@ impl ClauseRow {
         }
     }
 
+    fn empty() -> Self {
+        Self::new(ClauseFieldKind::default(), String::new())
+    }
+
     fn exact(field: ClauseFieldKind, value: String) -> Self {
         Self {
             name_match: NameMatch::Exact,
@@ -137,30 +143,11 @@ impl ClauseRow {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub enum CreateKind {
-    #[default]
-    Normal,
-    Auto,
-}
-
-/// State for the initial "+" picker: a plain name for Normal shelves,
-/// or a hand-off into `AutoShelfState` for Auto ones (see
-/// `CreateChoice::Auto`) — the auto-shelf name/criteria form itself is never
-/// duplicated here.
-#[derive(Default)]
-pub struct CreateState {
-    pub name: String,
-    pub kind: CreateKind,
-}
-
-pub enum CreateChoice {
-    Normal(String),
-    Auto,
-}
-
-const CLAUSE_ROW_WIDTH: f32 = 540.0;
-const SHELF_PICKER_WIDTH: f32 = 280.0;
+const FORM_WIDTH: f32 = 540.0;
+const FORM_MARGIN: f32 = 24.0;
+const ONE_LINE_RULE_WIDTH: f32 = 380.0;
+const REMOVE_BUTTON_WIDTH: f32 = 28.0;
+const SCROLL_BAR_WIDTH: f32 = 10.0;
 
 fn draw_caught_names(ui: &mut egui::Ui, clause: &Clause, known_names: &[String]) {
     const SHOWN: usize = 3;
@@ -170,7 +157,7 @@ fn draw_caught_names(ui: &mut egui::Ui, clause: &Clause, known_names: &[String])
         .filter(|name| clause.catches_name(name))
         .collect();
     if caught.is_empty() {
-        ui.label(egui::RichText::new("Catches no name in your library yet").weak());
+        ui.label(RichText::new("Catches no name in your library yet").weak());
         return;
     }
     let mut text = format!(
@@ -182,18 +169,13 @@ fn draw_caught_names(ui: &mut egui::Ui, clause: &Clause, known_names: &[String])
     if caught.len() > SHOWN {
         text.push_str(&format!(" +{} more", caught.len() - SHOWN));
     }
-    let label = ui.label(egui::RichText::new(text).weak());
+    let label = ui.label(RichText::new(text).weak());
     if caught.len() > SHOWN {
         label.on_hover_text(caught.join("\n"));
     }
 }
 
-fn draw_shelf_picker(
-    ui: &mut egui::Ui,
-    row_index: usize,
-    shelf_id: &mut Option<u64>,
-    shelf_options: &[ShelfOption],
-) {
+fn draw_shelf_picker(ui: &mut egui::Ui, shelf_id: &mut Option<u64>, shelf_options: &[ShelfOption]) {
     let selected_text = match shelf_id {
         None => "Choose a shelf",
         Some(id) => shelf_options
@@ -201,14 +183,14 @@ fn draw_shelf_picker(
             .find(|option| option.id == *id)
             .map_or("Deleted shelf", |option| &option.label),
     };
-    ComboBox::from_id_salt(("auto-shelf-source", row_index))
+    ComboBox::from_id_salt("auto-shelf-source")
         .selected_text(selected_text)
-        .width(SHELF_PICKER_WIDTH)
+        .width(ui.available_width())
         .truncate()
         .show_ui(ui, |ui| {
             let mut choices = shelf_options.iter().filter(|o| !o.would_loop).peekable();
             if choices.peek().is_none() {
-                ui.label(egui::RichText::new("No other shelf to choose").weak());
+                ui.label(RichText::new("No other shelf to choose").weak());
             }
             for option in choices {
                 ui.selectable_value(shelf_id, Some(option.id), &option.label);
@@ -229,41 +211,64 @@ fn draw_shelf_preview(ui: &mut egui::Ui, shelf_id: u64, shelf_options: &[ShelfOp
                 "fanfictions"
             };
             let text = format!("{} {noun} in this shelf", option.fic_count);
-            ui.label(egui::RichText::new(text).weak());
+            ui.label(RichText::new(text).weak());
             return;
         }
     };
     ui.colored_label(theme::error(ui.visuals()), problem);
 }
 
-/// Renders the AND/OR toggle and clause rows shared by the create and
-/// edit-criteria modals.
-fn draw_clause_builder(
+fn draw_rule_value(
     ui: &mut egui::Ui,
-    logic: &mut ClauseLogic,
-    clauses: &mut Vec<ClauseRow>,
+    row: &mut ClauseRow,
     distinct_values: &DistinctValues,
     shelf_options: &[ShelfOption],
-) {
-    ui.horizontal(|ui| {
-        ui.label("Match");
-        ComboBox::from_id_salt("auto-shelf-logic")
-            .selected_text(match logic {
-                ClauseLogic::And => "ALL of",
-                ClauseLogic::Or => "ANY of",
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(logic, ClauseLogic::And, "ALL of");
-                ui.selectable_value(logic, ClauseLogic::Or, "ANY of");
-            });
-        ui.label("these:");
-    });
-    ui.add_space(4.0);
+) -> Option<Response> {
+    let options = match row.field {
+        ClauseFieldKind::Status => {
+            ComboBox::from_id_salt("auto-shelf-status")
+                .selected_text(format_status(&row.status))
+                .show_ui(ui, |ui| {
+                    for status in ReadingStatus::ALL {
+                        ui.selectable_value(&mut row.status, status, format_status(&status));
+                    }
+                });
+            return None;
+        }
+        ClauseFieldKind::Shelf => {
+            draw_shelf_picker(ui, &mut row.shelf_id, shelf_options);
+            return None;
+        }
+        ClauseFieldKind::Tag => &distinct_values.tags,
+        ClauseFieldKind::Fandom => &distinct_values.fandoms,
+        ClauseFieldKind::Relationship => &distinct_values.relationships,
+        ClauseFieldKind::Character => &distinct_values.characters,
+        ClauseFieldKind::Author => &distinct_values.authors,
+    };
+    Some(autocomplete_input::draw(
+        ui,
+        "auto-shelf-value",
+        &mut row.value,
+        options,
+    ))
+}
 
-    let mut remove_index = None;
-    for (i, row) in clauses.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            ComboBox::from_id_salt(("auto-shelf-field", i))
+struct DrawnRule {
+    value: Option<Response>,
+    removed: bool,
+}
+
+fn draw_rule(
+    ui: &mut egui::Ui,
+    row: &mut ClauseRow,
+    distinct_values: &DistinctValues,
+    shelf_options: &[ShelfOption],
+) -> DrawnRule {
+    let one_line = ui.available_width() >= ONE_LINE_RULE_WIDTH;
+    let mut value = None;
+    let removed = ui
+        .horizontal(|ui| {
+            ComboBox::from_id_salt("auto-shelf-field")
                 .selected_text(row.field.label())
                 .show_ui(ui, |ui| {
                     for field in ClauseFieldKind::ALL {
@@ -271,7 +276,7 @@ fn draw_clause_builder(
                     }
                 });
             if row.field.offers_name_match() {
-                ComboBox::from_id_salt(("auto-shelf-name-match", i))
+                ComboBox::from_id_salt("auto-shelf-name-match")
                     .selected_text(row.name_match.label())
                     .show_ui(ui, |ui| {
                         for name_match in [NameMatch::Contains, NameMatch::Exact] {
@@ -283,101 +288,98 @@ fn draw_clause_builder(
                         }
                     });
             }
-            let options = match row.field {
-                ClauseFieldKind::Status | ClauseFieldKind::Shelf => None,
-                ClauseFieldKind::Tag => Some(&distinct_values.tags),
-                ClauseFieldKind::Fandom => Some(&distinct_values.fandoms),
-                ClauseFieldKind::Relationship => Some(&distinct_values.relationships),
-                ClauseFieldKind::Character => Some(&distinct_values.characters),
-                ClauseFieldKind::Author => Some(&distinct_values.authors),
-            };
-            match options {
-                Some(options) => {
-                    autocomplete_input::draw(ui, ("auto-shelf-value", i), &mut row.value, options);
-                }
-                None if row.field == ClauseFieldKind::Shelf => {
-                    draw_shelf_picker(ui, i, &mut row.shelf_id, shelf_options);
-                }
-                None => {
-                    ComboBox::from_id_salt(("auto-shelf-status", i))
-                        .selected_text(format_status(&row.status))
-                        .show_ui(ui, |ui| {
-                            for status in ReadingStatus::ALL {
-                                ui.selectable_value(
-                                    &mut row.status,
-                                    status,
-                                    format_status(&status),
-                                );
-                            }
-                        });
-                }
+            if one_line {
+                let width =
+                    ui.available_width() - REMOVE_BUTTON_WIDTH - ui.spacing().item_spacing.x;
+                value = ui
+                    .scope(|ui| {
+                        ui.set_width(width);
+                        draw_rule_value(ui, row, distinct_values, shelf_options)
+                    })
+                    .inner;
             }
-            if ui.button("\u{2715}").clicked() {
-                remove_index = Some(i);
-            }
-        });
-        if row.field == ClauseFieldKind::Shelf
-            && let Some(shelf_id) = row.shelf_id
-        {
-            draw_shelf_preview(ui, shelf_id, shelf_options);
+            let size = egui::vec2(REMOVE_BUTTON_WIDTH, 0.0);
+            ui.add(egui::Button::new("\u{2715}").min_size(size))
+                .on_hover_text("Remove this rule")
+                .clicked()
+        })
+        .inner;
+    if !one_line {
+        value = draw_rule_value(ui, row, distinct_values, shelf_options);
+    }
+
+    let known_names = match row.field {
+        ClauseFieldKind::Fandom => Some(&distinct_values.fandoms),
+        ClauseFieldKind::Character => Some(&distinct_values.characters),
+        _ => None,
+    };
+    if let Some(known_names) = known_names
+        && let Some(clause) = row.to_clause()
+    {
+        draw_caught_names(ui, &clause, known_names);
+    }
+    if row.field == ClauseFieldKind::Shelf
+        && let Some(shelf_id) = row.shelf_id
+    {
+        draw_shelf_preview(ui, shelf_id, shelf_options);
+    }
+    DrawnRule { value, removed }
+}
+
+fn draw_rules(
+    ui: &mut egui::Ui,
+    state: &mut ShelfFormState,
+    distinct_values: &DistinctValues,
+    shelf_options: &[ShelfOption],
+) -> Vec<Response> {
+    ui.horizontal(|ui| {
+        ui.label("Match");
+        ComboBox::from_id_salt("auto-shelf-logic")
+            .selected_text(match state.logic {
+                ClauseLogic::And => "ALL of",
+                ClauseLogic::Or => "ANY of",
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut state.logic, ClauseLogic::And, "ALL of");
+                ui.selectable_value(&mut state.logic, ClauseLogic::Or, "ANY of");
+            });
+        ui.label("these:");
+    });
+    ui.add_space(4.0);
+
+    let last = state.clauses.len() - 1;
+    let mut values = Vec::new();
+    let mut remove_index = None;
+    for (i, row) in state.clauses.iter_mut().enumerate() {
+        let rule = ui
+            .push_id(("auto-shelf-rule", i), |ui| {
+                draw_rule(ui, row, distinct_values, shelf_options)
+            })
+            .inner;
+        if rule.removed {
+            remove_index = Some(i);
         }
-        let known_names = match row.field {
-            ClauseFieldKind::Fandom => &distinct_values.fandoms,
-            ClauseFieldKind::Character => &distinct_values.characters,
-            _ => continue,
-        };
-        if let Some(clause) = row.to_clause() {
-            draw_caught_names(ui, &clause, known_names);
+        if let Some(value) = rule.value {
+            if i == last && state.pending_focus == Some(FormField::LastRule) {
+                value.request_focus();
+                value.scroll_to_me(Some(Align::Center));
+                state.pending_focus = None;
+            }
+            values.push(value);
         }
     }
     if let Some(i) = remove_index {
-        clauses.remove(i);
-    }
-
-    if ui.button("+ Add clause").clicked() {
-        clauses.push(ClauseRow::new(ClauseFieldKind::Tag, String::new()));
-    }
-}
-
-pub fn draw_create(ctx: &Context, state: &mut CreateState) -> ModalOutcome<CreateChoice> {
-    show_modal(ctx, "Create shelf", |ui| {
-        ComboBox::from_id_salt("shelf-kind")
-            .selected_text(match state.kind {
-                CreateKind::Normal => "Normal shelf",
-                CreateKind::Auto => "Auto-shelf",
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut state.kind, CreateKind::Normal, "Normal shelf");
-                ui.selectable_value(&mut state.kind, CreateKind::Auto, "Auto-shelf");
-            });
-        ui.add_space(6.0);
-
-        match state.kind {
-            CreateKind::Normal => {
-                ui.label("Name:");
-                let resp = ui.text_edit_singleline(&mut state.name);
-                // Auto-focus the field the first frame so users can type immediately.
-                if !resp.has_focus() && state.name.is_empty() {
-                    resp.request_focus();
-                }
-                ui.add_space(6.0);
-                let name = state.name.trim();
-                action_row(ui, "Create", !name.is_empty(), Some(&resp), || {
-                    CreateChoice::Normal(name.to_string())
-                })
-            }
-            CreateKind::Auto => {
-                ui.label(
-                    egui::RichText::new(
-                        "The next step lets you name the shelf and build its criteria.",
-                    )
-                    .weak(),
-                );
-                ui.add_space(6.0);
-                action_row(ui, "Continue", true, None, || CreateChoice::Auto)
-            }
+        state.clauses.remove(i);
+        if state.clauses.is_empty() {
+            state.clauses.push(ClauseRow::empty());
         }
-    })
+    }
+
+    if ui.button("+ Add rule").clicked() {
+        state.clauses.push(ClauseRow::empty());
+        state.pending_focus = Some(FormField::LastRule);
+    }
+    values
 }
 
 fn build_criteria(logic: ClauseLogic, clauses: &[ClauseRow]) -> AutoShelfCriteria {
@@ -396,27 +398,37 @@ fn short_name(name: &str) -> &str {
     &name[..end]
 }
 
-/// Shared by both creating a new auto-shelf (`shelf_id: None`) and
-/// editing an existing one's name + criteria (`shelf_id: Some`) — one
-/// state type and one modal for both, since the two only differ in
-/// whether a shelf id already exists to upsert against.
-pub struct AutoShelfState {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FormField {
+    Name,
+    LastRule,
+}
+
+pub struct ShelfFormState {
     pub shelf_id: Option<u64>,
+    pub is_auto: bool,
     pub name: String,
     pub logic: ClauseLogic,
     pub clauses: Vec<ClauseRow>,
+    pending_focus: Option<FormField>,
+    fields_height: f32,
 }
 
-impl AutoShelfState {
-    pub fn new() -> Self {
+impl Default for ShelfFormState {
+    fn default() -> Self {
         Self {
             shelf_id: None,
+            is_auto: false,
             name: String::new(),
             logic: ClauseLogic::And,
-            clauses: Vec::new(),
+            clauses: vec![ClauseRow::empty()],
+            pending_focus: Some(FormField::Name),
+            fields_height: 0.0,
         }
     }
+}
 
+impl ShelfFormState {
     /// Pre-filled from a "create auto-shelf from this tag" context-menu
     /// click: one clause already set.
     pub fn prefilled(field: ClauseFieldKind, value: String) -> Self {
@@ -426,73 +438,161 @@ impl AutoShelfState {
             value
         };
         Self {
+            is_auto: true,
             clauses: vec![ClauseRow::new(field, value)],
-            ..Self::new()
+            ..Self::default()
         }
     }
 
     /// `None` if `shelf` isn't an auto-shelf.
     pub fn from_shelf(shelf: &Shelf) -> Option<Self> {
-        match &shelf.kind {
-            ShelfKind::Auto(criteria) => Some(Self {
-                shelf_id: Some(shelf.id),
-                name: shelf.name.clone(),
-                logic: criteria.logic,
-                clauses: criteria
-                    .clauses
-                    .iter()
-                    .map(ClauseRow::from_clause)
-                    .collect(),
-            }),
-            ShelfKind::Normal => None,
+        let ShelfKind::Auto(criteria) = &shelf.kind else {
+            return None;
+        };
+        let mut state = Self {
+            shelf_id: Some(shelf.id),
+            is_auto: true,
+            name: shelf.name.clone(),
+            logic: criteria.logic,
+            ..Self::default()
+        };
+        if !criteria.clauses.is_empty() {
+            state.clauses = criteria
+                .clauses
+                .iter()
+                .map(ClauseRow::from_clause)
+                .collect();
+        }
+        Some(state)
+    }
+
+    fn is_missing_name(&self) -> bool {
+        self.name.trim().is_empty()
+    }
+
+    fn is_missing_rules(&self) -> bool {
+        self.is_auto && self.clauses.iter().all(|row| row.to_clause().is_none())
+    }
+
+    fn hint(&self) -> &'static str {
+        match (self.is_missing_name(), self.is_missing_rules()) {
+            (true, true) => "Still needed: a name and at least one complete rule",
+            (true, false) => "Still needed: a name",
+            (false, true) => "Still needed: at least one complete rule",
+            (false, false)
+                if self.is_auto && self.clauses.iter().any(|row| row.to_clause().is_none()) =>
+            {
+                "Unfinished rules will be left out"
+            }
+            (false, false) => "",
         }
     }
 }
 
-pub struct AutoShelfSubmit {
+pub struct ShelfFormSubmit {
     pub shelf_id: Option<u64>,
     pub name: String,
-    pub criteria: AutoShelfCriteria,
+    pub kind: ShelfKind,
 }
 
-pub fn draw_auto_shelf(
-    ctx: &Context,
-    state: &mut AutoShelfState,
+fn draw_form_fields(
+    ui: &mut egui::Ui,
+    state: &mut ShelfFormState,
     distinct_values: &DistinctValues,
     shelf_options: &[ShelfOption],
-) -> ModalOutcome<AutoShelfSubmit> {
-    let is_edit = state.shelf_id.is_some();
-    let title = if is_edit {
-        "Edit auto-shelf"
+) -> Vec<Response> {
+    if state.shelf_id.is_none() {
+        ui.horizontal_wrapped(|ui| {
+            for (is_auto, label) in [(false, "Normal shelf"), (true, "Auto-shelf")] {
+                if ui
+                    .selectable_value(&mut state.is_auto, is_auto, label)
+                    .clicked()
+                {
+                    state.pending_focus = Some(FormField::Name);
+                }
+            }
+        });
+        let description = if state.is_auto {
+            "Fills itself with every fic that matches your rules."
+        } else {
+            "You choose which fics go on it."
+        };
+        ui.label(RichText::new(description).weak());
+        ui.add_space(6.0);
+    }
+
+    ui.label("Name:");
+    let name = ui.add(egui::TextEdit::singleline(&mut state.name).desired_width(f32::INFINITY));
+    if state.pending_focus == Some(FormField::Name) {
+        name.request_focus();
+        state.pending_focus = None;
+    }
+    let mut text_fields = vec![name];
+    if state.is_auto {
+        ui.add_space(6.0);
+        text_fields.extend(draw_rules(ui, state, distinct_values, shelf_options));
+    }
+    text_fields
+}
+
+pub fn draw_shelf_form(
+    ctx: &Context,
+    state: &mut ShelfFormState,
+    distinct_values: &DistinctValues,
+    shelf_options: &[ShelfOption],
+) -> ModalOutcome<ShelfFormSubmit> {
+    let (title, submit_label) = if state.shelf_id.is_some() {
+        ("Edit auto-shelf", "Save")
     } else {
-        "Create auto-shelf"
+        ("Create shelf", "Create")
     };
-    show_modal(ctx, title, |ui| {
-        ui.set_min_width(CLAUSE_ROW_WIDTH);
-        ui.label("Name:");
-        let resp = ui.text_edit_singleline(&mut state.name);
-        if !is_edit && !resp.has_focus() && state.name.is_empty() {
-            resp.request_focus();
-        }
-        ui.add_space(6.0);
+    let picking_from_list = Popup::is_any_open(ctx);
+    let window_id = Id::unique("shelf-form");
+    let screen = ctx.content_rect();
+    let top_gap = screen.height() * 0.15;
+    let max_height = screen.height() * 0.82;
+    // Growing downwards from a fixed top edge keeps the kind choice still when switching.
+    let window = modal_window(ctx, title)
+        .id(window_id)
+        .order(Order::Foreground)
+        .pivot(Align2::CENTER_TOP)
+        .default_pos(screen.center_top() + egui::vec2(0.0, top_gap))
+        .default_height(max_height);
 
-        draw_clause_builder(
-            ui,
-            &mut state.logic,
-            &mut state.clauses,
-            distinct_values,
-            shelf_options,
-        );
-        ui.add_space(6.0);
+    let outcome = show_modal_in(ctx, window, |ui| {
+        ui.set_width(FORM_WIDTH.min(screen.width() - FORM_MARGIN));
+        let around_fields = ctx
+            .memory(|m| m.area_rect(window_id))
+            .filter(|_| state.fields_height > 0.0)
+            .map_or(FORM_MARGIN, |window| window.height() - state.fields_height);
+        ui.spacing_mut().scroll.floating_allocated_width = SCROLL_BAR_WIDTH;
+        let fields = ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .min_scrolled_height(0.0)
+            .max_height(max_height - around_fields)
+            .show(ui, |ui| {
+                draw_form_fields(ui, state, distinct_values, shelf_options)
+            });
+        state.fields_height = fields.inner_rect.height();
 
-        let submit_enabled = state.clauses.iter().any(|row| row.to_clause().is_some());
-        let submit_label = if is_edit { "Save" } else { "Create" };
-        action_row(ui, submit_label, submit_enabled, None, || AutoShelfSubmit {
+        ui.add_space(6.0);
+        ui.label(RichText::new(state.hint()).weak());
+        let ready = !state.is_missing_name() && !state.is_missing_rules();
+        let enter_from = fields.inner.iter().find(|field| field.lost_focus());
+        action_row(ui, submit_label, ready, enter_from, || ShelfFormSubmit {
             shelf_id: state.shelf_id,
             name: state.name.trim().to_string(),
-            criteria: build_criteria(state.logic, &state.clauses),
+            kind: if state.is_auto {
+                ShelfKind::Auto(build_criteria(state.logic, &state.clauses))
+            } else {
+                ShelfKind::Normal
+            },
         })
-    })
+    });
+    if !picking_from_list && ctx.input(|i| i.key_pressed(Key::Escape)) {
+        return ModalOutcome::Cancel;
+    }
+    outcome
 }
 
 pub struct RenameState {
@@ -545,13 +645,13 @@ pub fn draw_delete_confirm(ctx: &Context, shelf_id: u64, shelves: &[Shelf]) -> M
     show_modal(ctx, "Delete shelf", |ui| {
         ui.label(format!("Delete shelf \u{201C}{}\u{201D}?", shelf_name));
         ui.label(
-            egui::RichText::new("Fanfictions in the shelf are not deleted.")
+            RichText::new("Fanfictions in the shelf are not deleted.")
                 .weak()
                 .italics(),
         );
         if shelves.iter().any(|s| s.parent_shelf_id == Some(shelf_id)) {
             ui.label(
-                egui::RichText::new("Sub-shelves move up to the parent level.")
+                RichText::new("Sub-shelves move up to the parent level.")
                     .weak()
                     .italics(),
             );

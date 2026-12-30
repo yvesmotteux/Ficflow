@@ -23,7 +23,10 @@ impl FicflowApp {
         let ctrl_f = ctx
             .input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::F)));
 
-        if pressed_esc && !matches!(self.selection.current(), Selection::None) {
+        if pressed_esc
+            && !matches!(self.active_modal, ActiveModal::ShelfForm(_))
+            && !matches!(self.selection.current(), Selection::None)
+        {
             self.clear_selection();
         }
 
@@ -69,7 +72,7 @@ impl FicflowApp {
         }
 
         if ctrl_n {
-            self.active_modal = ActiveModal::CreateShelf(CreateState::default());
+            self.active_modal = ActiveModal::ShelfForm(ShelfFormState::default());
         }
 
         if ctrl_f && self.current_view.shows_library() {

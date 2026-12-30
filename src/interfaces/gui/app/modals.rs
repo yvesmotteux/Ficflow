@@ -2,7 +2,7 @@ use super::*;
 use crate::interfaces::gui::auto_shelf::build_shelf_options;
 use crate::interfaces::gui::views::modals::ModalOutcome;
 use crate::interfaces::gui::views::modals::bulk_modals::RemoveOrDelete;
-use crate::interfaces::gui::views::modals::shelf_modals::{AutoShelfSubmit, CreateChoice};
+use crate::interfaces::gui::views::modals::shelf_modals::ShelfFormSubmit;
 
 // Outcomes are extracted into a `ModalAction` before dispatch so the
 // action handler (which takes `&mut self`) doesn't fight the modal
@@ -10,9 +10,7 @@ use crate::interfaces::gui::views::modals::shelf_modals::{AutoShelfSubmit, Creat
 enum ModalAction {
     None,
     Close,
-    CreateShelf(String),
-    SwitchToAutoShelf,
-    UpsertAutoShelf(AutoShelfSubmit),
+    SaveShelf(ShelfFormSubmit),
     RenameShelf {
         shelf_id: u64,
         new_name: String,
@@ -52,33 +50,26 @@ impl FicflowApp {
         );
         let action = match &mut self.active_modal {
             ActiveModal::None => ModalAction::None,
-            ActiveModal::CreateShelf(state) => on_submit(
-                shelf_modals::draw_create(ctx, state),
-                |choice| match choice {
-                    CreateChoice::Normal(name) => ModalAction::CreateShelf(name),
-                    CreateChoice::Auto => ModalAction::SwitchToAutoShelf,
-                },
-            ),
             ActiveModal::RenameShelf(state) => {
                 let shelf_id = state.shelf_id;
                 on_submit(shelf_modals::draw_rename(ctx, state), |new_name| {
                     ModalAction::RenameShelf { shelf_id, new_name }
                 })
             }
-            ActiveModal::AutoShelf(state) => {
+            ActiveModal::ShelfForm(state) => {
                 let shelf_options = build_shelf_options(
                     &self.cache.shelves,
                     &self.cache.shelf_counts,
                     state.shelf_id,
                 );
                 on_submit(
-                    shelf_modals::draw_auto_shelf(
+                    shelf_modals::draw_shelf_form(
                         ctx,
                         state,
                         self.cache.distinct_values(),
                         &shelf_options,
                     ),
-                    ModalAction::UpsertAutoShelf,
+                    ModalAction::SaveShelf,
                 )
             }
             ActiveModal::DeleteShelf(id) => {
@@ -160,14 +151,13 @@ impl FicflowApp {
         }
         match action {
             ModalAction::None | ModalAction::Close => {}
-            ModalAction::CreateShelf(name) => {
-                let _ = self.create_shelf(name);
-            }
-            ModalAction::SwitchToAutoShelf => {
-                self.active_modal = ActiveModal::AutoShelf(AutoShelfState::new());
-            }
-            ModalAction::UpsertAutoShelf(submit) => {
-                let _ = self.upsert_auto_shelf(submit.shelf_id, submit.name, submit.criteria);
+            ModalAction::SaveShelf(shelf) => {
+                let _ = match shelf.kind {
+                    ShelfKind::Normal => self.create_shelf(shelf.name),
+                    ShelfKind::Auto(criteria) => {
+                        self.upsert_auto_shelf(shelf.shelf_id, shelf.name, criteria)
+                    }
+                };
             }
             ModalAction::RenameShelf { shelf_id, new_name } => {
                 let _ = self.rename_shelf(shelf_id, new_name);
