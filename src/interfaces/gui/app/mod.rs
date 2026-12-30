@@ -49,9 +49,7 @@ use crate::infrastructure::external::ao3::fetcher::{ao3_urls_from_env, session_s
 use crate::infrastructure::external::ao3::session::{KeychainSessionStore, SessionStore};
 use crate::infrastructure::external::github::{LATEST_RELEASE_URL, Release};
 use crate::infrastructure::login_start::LoginStart;
-use crate::infrastructure::persistence::database::connection::{
-    move_library_into, open_configured_db, restore_backup,
-};
+use crate::infrastructure::persistence::database::connection::open_configured_db;
 use crate::infrastructure::persistence::epub_folder::EpubFolder;
 
 use super::ao3_account::Ao3Account;
@@ -85,9 +83,6 @@ const SUBSCRIPTION_CHECK_EVERY: ChronoDuration = ChronoDuration::hours(6);
 
 pub struct FicflowApp {
     connection: Connection,
-    /// The library file the live `connection` was opened from. Also the
-    /// source when the user relocates the library and the target that a
-    /// restored backup is copied over.
     current_db_path: PathBuf,
     epubs: EpubFolder,
     cache: LibraryCache,
@@ -106,6 +101,8 @@ pub struct FicflowApp {
     /// from `ui()` next, where the window handle is available to parent it.
     pending_library_request: Option<settings_view::LibraryRequest>,
     task_executor: TaskExecutor,
+    fetcher_setup: FetcherSetup,
+    refresh_schedule: Option<RefreshSchedule>,
     quit_confirmed: bool,
     task_filter: TaskFilter,
     settings_tab: settings_view::SettingsTab,
@@ -227,14 +224,15 @@ impl FicflowApp {
             .last_view
             .and_then(|pv| View::from_persisted(pv, &cache.shelves))
             .unwrap_or_default();
+        let fetcher_setup = FetcherSetup {
+            urls: config.ao3_urls,
+            max_cycles: config.max_retry_cycles,
+            session_store: Arc::clone(&config.session_store),
+            session_site: config.session_site.clone(),
+            min_gap: config.request_gap,
+        };
         let task_executor = TaskExecutor::spawn(
-            FetcherSetup {
-                urls: config.ao3_urls,
-                max_cycles: config.max_retry_cycles,
-                session_store: Arc::clone(&config.session_store),
-                session_site: config.session_site.clone(),
-                min_gap: config.request_gap,
-            },
+            fetcher_setup.clone(),
             db_path.clone(),
             epubs.clone(),
             config.background_refresh,
@@ -261,6 +259,8 @@ impl FicflowApp {
             active_modal: ActiveModal::None,
             pending_library_request: None,
             task_executor,
+            fetcher_setup,
+            refresh_schedule: config.background_refresh,
             quit_confirmed: false,
             task_filter: TaskFilter::default(),
             settings_tab: settings_view::SettingsTab::default(),

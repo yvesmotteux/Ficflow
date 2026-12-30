@@ -103,3 +103,6 @@ mod subscription_shelf;
 
 #[path = "gui/delete_fics.rs"]
 mod delete_fics;
+
+#[path = "gui/library_file.rs"]
+mod library_file;

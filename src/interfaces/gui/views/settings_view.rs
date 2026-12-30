@@ -247,8 +247,8 @@ fn draw_general(
     ui.label(
         RichText::new(
             "Copy this file elsewhere to back up your library. Restore replaces your \
-                current library with a backup .db, copying it here without changing the \
-                location above. Changes take effect after a restart.",
+                current library with a backup .db right away, without changing the \
+                location above. A new location takes effect after a restart.",
         )
         .weak()
         .italics(),

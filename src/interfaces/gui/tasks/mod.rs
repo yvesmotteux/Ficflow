@@ -142,6 +142,7 @@ pub(super) struct WorkerShared {
     pub recent_refreshes: Mutex<Vec<u64>>,
     pub new_messages: Mutex<Vec<InboxMessage>>,
     pub library_changed: AtomicBool,
+    pub writes_refused: AtomicBool,
     pub background_enabled: AtomicBool,
     pub epub_backups: AtomicBool,
     pub background: Mutex<BackgroundStatus>,
@@ -158,6 +159,7 @@ impl WorkerShared {
             recent_refreshes: Mutex::new(Vec::new()),
             new_messages: Mutex::new(Vec::new()),
             library_changed: AtomicBool::new(false),
+            writes_refused: AtomicBool::new(false),
             background_enabled: AtomicBool::new(background_enabled),
             epub_backups: AtomicBool::new(epub_backups),
             background: Mutex::new(BackgroundStatus::default()),
@@ -212,6 +214,11 @@ impl TaskExecutor {
             sender: tx,
             _worker: worker,
         }
+    }
+
+    /// Even a task already under way can't change the library while this is on.
+    pub fn refuse_writes(&self, refused: bool) {
+        self.shared.writes_refused.store(refused, Ordering::SeqCst);
     }
 
     pub fn enqueue_add(&self, input: String) {

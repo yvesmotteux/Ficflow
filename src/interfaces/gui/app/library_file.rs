@@ -1,4 +1,7 @@
+use std::path::Path;
+
 use super::*;
+use crate::infrastructure::persistence::database::connection::{CheckedBackup, move_library_into};
 
 impl FicflowApp {
     /// Fold the write-ahead log back into the main database file on exit so a
@@ -43,7 +46,7 @@ impl FicflowApp {
                     dialog = dialog.set_directory(dir);
                 }
                 if let Some(backup) = dialog.pick_file() {
-                    self.active_modal = ActiveModal::ConfirmRestore(backup);
+                    self.ask_to_restore(backup);
                 }
             }
         }
@@ -67,18 +70,45 @@ impl FicflowApp {
         }
     }
 
-    /// Copy a backup over the current library, leaving the configured
-    /// location unchanged. Takes effect on the next restart.
-    pub(super) fn restore_library_backup(&mut self, backup: PathBuf) {
-        match restore_backup(&backup, &self.current_db_path) {
+    pub fn ask_to_restore(&mut self, backup: PathBuf) {
+        self.active_modal = ActiveModal::ConfirmRestore(backup);
+    }
+
+    pub(super) fn restore_library_backup(&mut self, ctx: &egui::Context, backup: &Path) {
+        let restored = CheckedBackup::new(backup, &self.current_db_path).and_then(|checked| {
+            self.task_executor.refuse_writes(true);
+            checked
+                .replace_library()
+                .inspect_err(|_| self.task_executor.refuse_writes(false))
+        });
+        match restored {
             Ok(()) => {
-                self.toasts
-                    .info("Backup restored — restart Ficflow to load it.");
+                self.reload_library(ctx);
+                self.toasts.success("Backup restored");
             }
             Err(err) => {
-                self.toasts
-                    .error(format!("Couldn't restore the backup: {}", err));
+                self.toasts.error(format!(
+                    "Couldn't restore the backup, your library hasn't changed: {err}"
+                ));
             }
         }
+    }
+
+    fn reload_library(&mut self, ctx: &egui::Context) {
+        self.task_executor = TaskExecutor::spawn(
+            self.fetcher_setup.clone(),
+            self.current_db_path.clone(),
+            self.epubs.clone(),
+            self.refresh_schedule,
+            self.config.background_checks,
+            self.config.backup_epubs,
+        );
+        self.cache = LibraryCache::load(&self.connection);
+        self.clear_selection();
+        if matches!(self.current_view, View::Shelf(id) if self.cache.shelf(id).is_none()) {
+            self.open_view(View::AllFics);
+        }
+        details_panel::forget_drafts(ctx);
+        self.refresh_shelf_members();
     }
 }

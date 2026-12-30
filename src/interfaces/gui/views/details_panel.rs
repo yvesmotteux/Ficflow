@@ -339,6 +339,10 @@ fn draw_rating(ui: &mut Ui, fic: &Fanfiction) -> Option<Option<UserRating>> {
     star_rating::star_rating(ui, &mut rating).then_some(rating)
 }
 
+pub fn forget_drafts(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove_by_type::<String>());
+}
+
 /// Buffer in egui temp memory keyed by `fic.id` so typing persists
 /// across frames and resets when the user switches fic. Returns only
 /// on focus-loss commit — the DB write is per-edit-session.

@@ -116,7 +116,8 @@ impl FicflowApp {
                 |()| ModalAction::Quit,
             ),
             ActiveModal::ConfirmRestore(backup) => {
-                on_submit(restore_modal::draw_confirm(ctx, backup), |()| {
+                let running = self.task_executor.running_count();
+                on_submit(restore_modal::draw_confirm(ctx, backup, running), |()| {
                     ModalAction::RestoreBackup(backup.clone())
                 })
             }
@@ -174,7 +175,7 @@ impl FicflowApp {
             ModalAction::AddFic(AddRequest::Import(source)) => {
                 self.task_executor.enqueue_import(source)
             }
-            ModalAction::RestoreBackup(backup) => self.restore_library_backup(backup),
+            ModalAction::RestoreBackup(backup) => self.restore_library_backup(ctx, &backup),
             ModalAction::ClearInbox => {
                 if let Err(err) = self.clear_inbox() {
                     self.toasts.error(err.to_string());
