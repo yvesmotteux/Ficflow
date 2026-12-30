@@ -64,7 +64,7 @@ impl FicflowApp {
                 &self.current_view,
                 &self.cache.shelf_members,
                 &self.search_query,
-                self.sort,
+                self.sort(),
                 self.config.group_series,
             );
             self.selection.select_many(&ids);

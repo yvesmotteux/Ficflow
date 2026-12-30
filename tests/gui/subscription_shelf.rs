@@ -428,6 +428,7 @@ mod tests {
              DROP TABLE shelf_removal;
              ALTER TABLE subscription DROP COLUMN shelf_id;
              ALTER TABLE subscription DROP COLUMN restore_deleted;
+             DROP TABLE own_columns;
              PRAGMA user_version = 12;",
         )
         .unwrap();

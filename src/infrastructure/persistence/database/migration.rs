@@ -171,6 +171,16 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), FicflowError> {
             ALTER TABLE subscription ADD COLUMN restore_deleted BOOLEAN NOT NULL DEFAULT 0;
         "#,
         ),
+        M::up(
+            r#"
+            CREATE TABLE own_columns (
+                tab TEXT PRIMARY KEY,
+                columns TEXT NOT NULL,
+                sort_column TEXT NOT NULL,
+                sort_direction TEXT NOT NULL
+            );
+        "#,
+        ),
     ]);
 
     migrations.to_latest(conn)?;

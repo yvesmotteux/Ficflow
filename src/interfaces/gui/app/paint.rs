@@ -304,6 +304,11 @@ impl FicflowApp {
         let mut subscriptions_outcome = subscriptions_view::Outcome::None;
         let prev_selection = self.selection.current().clone();
         let view_title = self.current_view.header_title(&self.cache.shelves);
+        let mut setup = self.column_setup();
+        let columns_owner = match self.own_columns_tab() {
+            Some(tab) => column_picker::this_place(tab),
+            None => "shared columns",
+        };
         egui::CentralPanel::default().show(host, |ui| {
             self.draw_central_header(ui, &view_title);
             ui.add_space(6.0);
@@ -317,9 +322,10 @@ impl FicflowApp {
                             collapsed: &self.config.collapsed_series,
                             group_series: self.config.group_series,
                             generation: self.cache.generation,
-                            sort: &mut self.sort,
+                            sort: &mut setup.sort,
                             search_query: &self.search_query,
-                            visible_columns: &self.config.visible_columns,
+                            visible_columns: &setup.columns,
+                            columns_owner,
                             selection: &mut self.selection,
                             view: &self.current_view,
                             shelf_members: &self.cache.shelf_members,
@@ -456,16 +462,16 @@ impl FicflowApp {
             self.clear_selection();
         }
         if table_outcome.sort_changed {
-            self.config.default_sort = self.sort;
-            self.save_config();
+            self.change_columns(|columns| columns.sort = setup.sort);
         }
         if let Some((col, target, after)) = table_outcome.column_reorder {
-            self.config.reorder_visible_column(col, target, after);
-            self.save_config();
+            self.change_columns(|columns| columns.move_column(col, target, after));
         }
         if let Some(col) = table_outcome.column_removed {
-            self.config.visible_columns.retain(|c| *c != col);
-            self.save_config();
+            self.change_columns(|columns| columns.set_visible(col, false));
+        }
+        if table_outcome.manage_columns {
+            self.show_column_picker = true;
         }
         if let Some((series_id, collapsed)) = table_outcome.collapse {
             self.set_series_collapsed(series_id, collapsed);
@@ -562,41 +568,101 @@ impl FicflowApp {
         // `ui.horizontal(...)` claims only its children's width; we
         // need the panel's full rect to clamp the search overlay.
         let panel_rect = ui.available_rect_before_wrap();
-        let row_resp = ui.horizontal(|ui| {
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(view_title)
-                        .family(egui::FontFamily::Name(theme::NEUE_FAMILY.into()))
-                        .size(20.0)
-                        .color(theme::accent(ui.visuals())),
+
+        const SEARCH_W_MAX: f32 = 300.0;
+        const SEARCH_W_MIN: f32 = 120.0;
+        const SEARCH_H: f32 = 22.0;
+        const EDGE_GAP: f32 = 8.0;
+        const TITLE_MIN: f32 = 200.0;
+        const TITLE_MAX: f32 = 280.0;
+        let title = egui::RichText::new(view_title)
+            .family(egui::FontFamily::Name(theme::NEUE_FAMILY.into()))
+            .size(20.0)
+            .color(theme::accent(ui.visuals()));
+        let shows_library = self.current_view.shows_library();
+        let visible = library_view::visible_count(
+            ui.ctx(),
+            &self.cache.fics,
+            self.cache.generation,
+            &self.current_view,
+            &self.cache.shelf_members,
+            &self.search_query,
+            self.sort(),
+        );
+        let suffix = if visible == 1 { "fic" } else { "fics" };
+        let count = egui::RichText::new(format!("{visible} {suffix}")).weak();
+        let width_of = |text: egui::RichText| {
+            egui::WidgetText::from(text)
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Body,
                 )
-                .selectable(false),
-            );
-            if !self.current_view.shows_library() {
+                .size()
+                .x
+        };
+        let count_width = width_of(count.clone()) + 2.0 * EDGE_GAP;
+        // The search bar fills whatever the title and count on the left
+        // and the action buttons on the right leave.
+        let buttons_reserve = if compact { 90.0 } else { 250.0 };
+        let title_reserve = (width_of(title.clone()) + count_width).clamp(TITLE_MIN, TITLE_MAX);
+        let avail_for_search =
+            panel_rect.width() - buttons_reserve - title_reserve - 2.0 * EDGE_GAP;
+        let search = (shows_library && avail_for_search >= SEARCH_W_MIN).then(|| {
+            let width = avail_for_search.min(SEARCH_W_MAX);
+            let desired_x = ui.ctx().content_rect().center().x - width / 2.0;
+            let max_x = panel_rect.right() - buttons_reserve - EDGE_GAP - width;
+            let min_x = panel_rect.left() + title_reserve + EDGE_GAP;
+            (desired_x.clamp(min_x, max_x), width)
+        });
+        let title_end = search.map_or(panel_rect.right() - buttons_reserve, |(x, _)| x);
+        let title_width = (title_end - panel_rect.left() - count_width).max(count_width);
+
+        let row_resp = ui.horizontal(|ui| {
+            ui.scope(|ui| {
+                if shows_library {
+                    ui.set_max_width(title_width);
+                }
+                ui.add(egui::Label::new(title).selectable(false).truncate());
+            });
+            if !shows_library {
                 return;
             }
-            let visible = library_view::visible_count(
-                ui.ctx(),
-                &self.cache.fics,
-                self.cache.generation,
-                &self.current_view,
-                &self.cache.shelf_members,
-                &self.search_query,
-                self.sort,
-            );
-            let suffix = if visible == 1 { "fic" } else { "fics" };
-            ui.label(egui::RichText::new(format!("{} {}", visible, suffix)).weak());
+            ui.label(count);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let cols_label = if compact {
-                    "\u{2261}"
-                } else {
-                    "Manage Columns"
-                };
-                if ui
-                    .button(cols_label)
-                    .on_hover_text("Manage Columns")
-                    .clicked()
-                {
+                let own_columns = self.own_columns_tab();
+                let mut cols_label = egui::text::LayoutJob::single_section(
+                    if compact {
+                        "\u{2261}"
+                    } else {
+                        "Manage Columns"
+                    }
+                    .to_string(),
+                    egui::TextFormat::simple(
+                        egui::TextStyle::Button.resolve(ui.style()),
+                        egui::Color32::PLACEHOLDER,
+                    ),
+                );
+                if own_columns.is_some() {
+                    cols_label.append(
+                        " \u{25CF}",
+                        0.0,
+                        egui::TextFormat {
+                            font_id: egui::FontId::proportional(9.0),
+                            color: theme::accent(ui.visuals()),
+                            valign: egui::Align::Center,
+                            ..Default::default()
+                        },
+                    );
+                }
+                let cols_hint = own_columns.map_or("Manage Columns".to_string(), |tab| {
+                    format!(
+                        "Manage Columns ({} has its own)",
+                        column_picker::this_place(tab)
+                    )
+                });
+                if ui.button(cols_label).on_hover_text(cols_hint).clicked() {
                     self.show_column_picker = !self.show_column_picker;
                 }
                 let add_label = if compact { "+" } else { "+ Add Fic(s)" };
@@ -606,34 +672,14 @@ impl FicflowApp {
             });
         });
 
-        if self.current_view.shows_library() {
-            const SEARCH_W_MAX: f32 = 300.0;
-            const SEARCH_W_MIN: f32 = 120.0;
-            const SEARCH_H: f32 = 22.0;
-            const EDGE_GAP: f32 = 8.0;
-            // Approximate widths the row reserves for title+count on
-            // the left and action buttons on the right; the search
-            // bar fills whatever's left.
-            let buttons_reserve = if compact { 90.0 } else { 220.0 };
-            let title_reserve = 200.0;
-            let avail_for_search =
-                panel_rect.width() - buttons_reserve - title_reserve - 2.0 * EDGE_GAP;
-            if avail_for_search >= SEARCH_W_MIN {
-                let search_w = avail_for_search.min(SEARCH_W_MAX);
-                let screen = ui.ctx().content_rect();
-                let row_rect = row_resp.response.rect;
-                let desired_x = screen.center().x - search_w / 2.0;
-                let max_x = panel_rect.right() - buttons_reserve - EDGE_GAP - search_w;
-                let min_x = panel_rect.left() + title_reserve + EDGE_GAP;
-                let clamped_x = desired_x.clamp(min_x, max_x);
-                let pos = egui::pos2(clamped_x, row_rect.center().y - SEARCH_H / 2.0);
-                egui::Area::new(egui::Id::unique("ficflow-search-overlay"))
-                    .order(egui::Order::Foreground)
-                    .fixed_pos(pos)
-                    .show(ui.ctx(), |area_ui| {
-                        self.draw_search_field(area_ui, search_w);
-                    });
-            }
+        if let Some((x, width)) = search {
+            let y = row_resp.response.rect.center().y - SEARCH_H / 2.0;
+            egui::Area::new(egui::Id::unique("ficflow-search-overlay"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(x, y))
+                .show(ui.ctx(), |area_ui| {
+                    self.draw_search_field(area_ui, width);
+                });
         }
     }
 

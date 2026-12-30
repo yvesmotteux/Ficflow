@@ -3,6 +3,7 @@ use rusqlite::Row;
 use rusqlite::types::Type;
 use serde::de::DeserializeOwned;
 
+use crate::domain::columns::{ColumnSetup, LibraryTab, SortPref};
 use crate::domain::fanfiction::{Fanfiction, Rating, ReadingStatus, UserRating};
 use crate::domain::inbox::InboxMessage;
 use crate::domain::series::{Series, SeriesWork};
@@ -147,6 +148,22 @@ pub fn row_to_subscription(row: &Row) -> Result<Subscription, rusqlite::Error> {
         shelf_id: row.get("shelf_id")?,
         restore_deleted: row.get("restore_deleted")?,
     })
+}
+
+pub fn row_to_own_columns(row: &Row) -> Result<Option<(LibraryTab, ColumnSetup)>, rusqlite::Error> {
+    let Some(tab) = LibraryTab::from_key(&row.get::<_, String>("tab")?) else {
+        return Ok(None);
+    };
+    let names: Vec<String> = serde_json::from_str(&row.get::<_, String>("columns")?)
+        .map_err(|_| invalid_text_column(row, "columns"))?;
+    let sort_column = row.get::<_, String>("sort_column")?.parse();
+    let sort_direction = row.get::<_, String>("sort_direction")?.parse();
+    let sort = match (sort_column, sort_direction) {
+        (Ok(column), Ok(direction)) => SortPref { column, direction },
+        _ => SortPref::default(),
+    };
+    let columns = names.iter().filter_map(|name| name.parse().ok()).collect();
+    Ok(Some((tab, ColumnSetup { columns, sort })))
 }
 
 fn timestamp(row: &Row, column: &str) -> Result<DateTime<Utc>, rusqlite::Error> {

@@ -1,3 +1,4 @@
+use crate::domain::columns::{ColumnOps, ColumnSetup, LibraryTab};
 use crate::domain::fanfiction::{Fanfiction, FanfictionOps};
 use crate::domain::inbox::{InboxMessage, InboxOps, MessageContent};
 use crate::domain::series::{Series, SeriesOps, SeriesRef, SeriesWork};
@@ -7,8 +8,8 @@ use crate::domain::shelf::{
 use crate::domain::subscription::{Subscription, SubscriptionOps, SubscriptionTarget, Watermark};
 use crate::error::FicflowError;
 use crate::infrastructure::persistence::repository::mapping::{
-    row_to_fanfiction, row_to_inbox_message, row_to_series, row_to_series_work, row_to_shelf,
-    row_to_subscription,
+    row_to_fanfiction, row_to_inbox_message, row_to_own_columns, row_to_series, row_to_series_work,
+    row_to_shelf, row_to_subscription,
 };
 use std::collections::HashMap;
 
@@ -442,7 +443,7 @@ impl ShelfOps for SqliteRepository<'_> {
             "UPDATE subscription SET shelf_id = NULL WHERE shelf_id = ?1",
             params![shelf_id],
         )?;
-        Ok(())
+        self.delete_own_columns(LibraryTab::Shelf(shelf_id))
     }
 
     fn move_shelf(&self, shelf_id: u64, new_parent: Option<u64>) -> Result<Shelf, FicflowError> {
@@ -963,6 +964,43 @@ impl SubscriptionOps for SqliteRepository<'_> {
             params![found_by.subscription_id, fic_id],
         )?;
         tx.commit()?;
+        Ok(())
+    }
+}
+
+impl ColumnOps for SqliteRepository<'_> {
+    fn list_own_columns(&self) -> Result<HashMap<LibraryTab, ColumnSetup>, FicflowError> {
+        let mut stmt = self.conn.prepare("SELECT * FROM own_columns")?;
+        let rows = stmt.query_map([], row_to_own_columns)?;
+        let setups = rows
+            .filter_map(Result::transpose)
+            .collect::<Result<HashMap<_, _>, _>>()?;
+        Ok(setups)
+    }
+
+    fn save_own_columns(&self, tab: LibraryTab, setup: &ColumnSetup) -> Result<(), FicflowError> {
+        let names: Vec<String> = setup.columns.iter().map(ToString::to_string).collect();
+        self.conn.execute(
+            "INSERT OR REPLACE INTO own_columns (tab, columns, sort_column, sort_direction) \
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                tab.key(),
+                serde_json::json!(names).to_string(),
+                setup.sort.column.to_string(),
+                setup.sort.direction.to_string(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn delete_own_columns(&self, tab: LibraryTab) -> Result<(), FicflowError> {
+        self.conn
+            .execute("DELETE FROM own_columns WHERE tab = ?1", params![tab.key()])?;
+        Ok(())
+    }
+
+    fn delete_all_own_columns(&self) -> Result<(), FicflowError> {
+        self.conn.execute("DELETE FROM own_columns", [])?;
         Ok(())
     }
 }

@@ -106,3 +106,6 @@ mod delete_fics;
 
 #[path = "gui/column_widths.rs"]
 mod column_widths;
+
+#[path = "gui/own_columns.rs"]
+mod own_columns;

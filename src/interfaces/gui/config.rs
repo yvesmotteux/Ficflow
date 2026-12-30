@@ -3,86 +3,8 @@ use std::io;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::domain::fanfiction::ReadingStatus;
+pub use crate::domain::columns::{ColumnKey, ColumnSetup, LibraryTab, SortDirection, SortPref};
 use crate::infrastructure::config::{self as shared_config, Config};
-
-/// Serializable shadow of the library-facing `View` variants — the ones
-/// worth restoring on next launch. `Tasks` and `Settings` are transient
-/// pages, not "tabs", so they're deliberately excluded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PersistedView {
-    AllFics,
-    ByStatus(ReadingStatus),
-    Shelf(u64),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ColumnKey {
-    Title,
-    Series,
-    Author,
-    Fandom,
-    Pairing,
-    AO3Rating,
-    Warnings,
-    Status,
-    Complete,
-    LastChapter,
-    Words,
-    Kudos,
-    Hits,
-    Rating,
-    Reads,
-    Language,
-    DatePublished,
-    Updated,
-}
-
-impl ColumnKey {
-    pub const ALL: [ColumnKey; 18] = [
-        ColumnKey::Title,
-        ColumnKey::Series,
-        ColumnKey::Author,
-        ColumnKey::Fandom,
-        ColumnKey::Pairing,
-        ColumnKey::AO3Rating,
-        ColumnKey::Warnings,
-        ColumnKey::Status,
-        ColumnKey::Complete,
-        ColumnKey::LastChapter,
-        ColumnKey::Words,
-        ColumnKey::Kudos,
-        ColumnKey::Hits,
-        ColumnKey::Rating,
-        ColumnKey::Reads,
-        ColumnKey::Language,
-        ColumnKey::DatePublished,
-        ColumnKey::Updated,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ColumnKey::Title => "Title",
-            ColumnKey::Series => "Series",
-            ColumnKey::Author => "Author",
-            ColumnKey::Fandom => "Fandom",
-            ColumnKey::Pairing => "Pairing",
-            ColumnKey::AO3Rating => "AO3 Rating",
-            ColumnKey::Warnings => "Warnings",
-            ColumnKey::Status => "Status",
-            ColumnKey::Complete => "Complete",
-            ColumnKey::LastChapter => "Last Ch.",
-            ColumnKey::Words => "Words",
-            ColumnKey::Kudos => "Kudos",
-            ColumnKey::Hits => "Hits",
-            ColumnKey::Rating => "Rating",
-            ColumnKey::Reads => "Reads",
-            ColumnKey::Language => "Language",
-            ColumnKey::DatePublished => "Published",
-            ColumnKey::Updated => "Updated",
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ThemeChoice {
@@ -112,27 +34,6 @@ impl ThemeChoice {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum SortDirection {
-    Ascending,
-    Descending,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct SortPref {
-    pub column: ColumnKey,
-    pub direction: SortDirection,
-}
-
-impl Default for SortPref {
-    fn default() -> Self {
-        Self {
-            column: ColumnKey::Updated,
-            direction: SortDirection::Descending,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
     pub visible_columns: Vec<ColumnKey>,
@@ -149,7 +50,7 @@ pub struct AppConfig {
     /// The library/shelf tab that was open when the app last quit, so it
     /// reopens the same one next launch.
     #[serde(default)]
-    pub last_view: Option<PersistedView>,
+    pub last_view: Option<LibraryTab>,
     /// Global UI zoom factor (egui's `zoom_factor`). Clamped defensively
     /// against a hand-edited config file.
     #[serde(default = "default_text_zoom")]
@@ -255,24 +156,16 @@ impl AppConfig {
         shared_config::load_file()
     }
 
-    pub fn reorder_visible_column(&mut self, col: ColumnKey, target: ColumnKey, place_after: bool) {
-        if col == target {
-            return;
+    pub fn shared_columns(&self) -> ColumnSetup {
+        ColumnSetup {
+            columns: self.visible_columns.clone(),
+            sort: self.default_sort,
         }
-        let Some(from) = self.visible_columns.iter().position(|c| *c == col) else {
-            return;
-        };
-        if !self.visible_columns.contains(&target) {
-            return;
-        }
-        self.visible_columns.remove(from);
-        let to = self
-            .visible_columns
-            .iter()
-            .position(|c| *c == target)
-            .expect("target still present after removing col");
-        self.visible_columns
-            .insert(to + usize::from(place_after), col);
+    }
+
+    pub fn set_shared_columns(&mut self, setup: ColumnSetup) {
+        self.visible_columns = setup.columns;
+        self.default_sort = setup.sort;
     }
 
     pub fn save(&self) -> io::Result<()> {

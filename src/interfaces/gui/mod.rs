@@ -31,7 +31,9 @@ use single_instance::Instance;
 
 pub use app::{FicflowApp, FicflowConfig, InitError};
 pub use background::{Control, ControlHandle, Wake};
-pub use config::{AppConfig, ColumnKey, SortDirection, SortPref, ThemeChoice};
+pub use config::{
+    AppConfig, ColumnKey, ColumnSetup, LibraryTab, SortDirection, SortPref, ThemeChoice,
+};
 pub use desktop_notifications::{DesktopNotification, DesktopNotifier};
 pub use selection::{RowKey, Selection};
 pub use tasks::{IMPORT_LIMIT, ImportSource, TaskKind, TaskState, TaskStatus};

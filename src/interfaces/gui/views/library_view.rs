@@ -30,6 +30,7 @@ pub struct LibraryViewState<'a> {
     pub sort: &'a mut SortPref,
     pub search_query: &'a str,
     pub visible_columns: &'a [ColumnKey],
+    pub columns_owner: &'a str,
     pub selection: &'a mut SelectionController,
     pub view: &'a View,
     pub shelf_members: &'a HashSet<u64>,
@@ -41,6 +42,7 @@ pub struct TableOutcome {
     pub sort_changed: bool,
     pub column_reorder: Option<(ColumnKey, ColumnKey, bool)>,
     pub column_removed: Option<ColumnKey>,
+    pub manage_columns: bool,
     pub collapse: Option<(u64, bool)>,
     pub set_series_hidden: Option<(u64, bool)>,
 }
@@ -112,6 +114,7 @@ pub fn draw(ui: &mut Ui, state: LibraryViewState<'_>) -> TableOutcome {
         sort,
         search_query,
         visible_columns,
+        columns_owner,
         selection,
         view,
         shelf_members,
@@ -201,6 +204,7 @@ pub fn draw(ui: &mut Ui, state: LibraryViewState<'_>) -> TableOutcome {
             rows: &memo.rows,
             keys: &keys,
             group_series,
+            columns_owner,
         },
         sort,
         visible_columns,
@@ -222,6 +226,7 @@ struct TableRows<'a> {
     rows: &'a [LibraryRow],
     keys: &'a [RowKey],
     group_series: bool,
+    columns_owner: &'a str,
 }
 
 /// All fic ids that pass the current view filter + search query, in sort order.
@@ -371,7 +376,7 @@ fn build_table(
     builder
         .header(HEADER_HEIGHT, |mut header| {
             for (i, col) in visible_columns.iter().enumerate() {
-                let width = header_cell(&mut header, *col, sort, &mut outcome);
+                let width = header_cell(&mut header, *col, sort, table.columns_owner, &mut outcome);
                 let fills_the_rest = auto_fit.is_some() && i == visible_columns.len() - 1;
                 if !fills_the_rest {
                     known.widths.insert(*col, width);
@@ -530,6 +535,7 @@ fn header_cell(
     header: &mut egui_extras::TableRow<'_, '_>,
     column: ColumnKey,
     sort: &mut SortPref,
+    columns_owner: &str,
     outcome: &mut TableOutcome,
 ) -> f32 {
     // `selectable(false)` keeps the Label from swallowing the click
@@ -586,8 +592,12 @@ fn header_cell(
         outcome.column_reorder = Some((*dragged, column, place_after));
     }
     resp.context_menu(|ui| {
-        if ui.button("Remove column").clicked() {
+        if ui.button(format!("Remove from {columns_owner}")).clicked() {
             outcome.column_removed = Some(column);
+            ui.close();
+        }
+        if ui.button("Manage Columns\u{2026}").clicked() {
+            outcome.manage_columns = true;
             ui.close();
         }
     });
