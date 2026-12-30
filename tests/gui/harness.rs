@@ -399,6 +399,30 @@ impl GuiHarness {
             .collect()
     }
 
+    pub fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) {
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        self.step_until_settled();
+        for event in [
+            egui::Event::PointerMoved(from),
+            press(from, true),
+            egui::Event::PointerMoved(from.lerp(to, 0.5)),
+            egui::Event::PointerMoved(to),
+            press(to, false),
+        ] {
+            let _ = self.run(egui::RawInput {
+                max_texture_side: Some(8192),
+                events: vec![event],
+                ..Default::default()
+            });
+        }
+        self.step_until_settled();
+    }
+
     fn step_until_settled(&mut self) -> Vec<(String, egui::Rect)> {
         const MAX_FRAMES: usize = 60;
         let mut texts = Vec::new();
